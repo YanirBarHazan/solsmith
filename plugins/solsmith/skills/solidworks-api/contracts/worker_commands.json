@@ -371,7 +371,7 @@
       "result": "{doc, mass_kg, volume_mm3, area_mm2, density_kg_m3, center_of_mass_mm, material | parts_without_material, warning}"
     },
     "measure": {
-      "summary": "Minimum distance (and angle) between two named entities: components (PART-1, SUB-1/PART-2), planes, axes, points (PL_BASE@PART-1). Clearance between two components; 0 = they touch or overlap. Read-only.",
+      "summary": "Minimum distance (and angle) between two named entities: components (PART-1, SUB-1/PART-2), planes, axes, points (PL_BASE@PART-1). Clearance between two components; 0 = they touch or overlap. --bbox: bounding box of --a (and --b) in assembly mm; --interference: interference volume between components --a and --b. Read-only.",
       "changes_model": false,
       "args": [
         {
@@ -383,8 +383,17 @@
         {
           "name": "--b",
           "kind": "option",
-          "help": "second entity name",
-          "required": true
+          "help": "second entity name (optional with --bbox)"
+        },
+        {
+          "name": "--bbox",
+          "kind": "flag",
+          "help": "bounding box (min, max, size mm) of --a and --b"
+        },
+        {
+          "name": "--interference",
+          "kind": "flag",
+          "help": "interference volume between components --a and --b"
         },
         {
           "name": "--doc",
@@ -392,7 +401,7 @@
           "help": "full path of another open or closed document instead of the active one (opened hidden)"
         }
       ],
-      "result": "{a, b, distance_mm, normal_distance_mm, center_distance_mm, angle_deg, note}"
+      "result": "{a, b, distance_mm, normal_distance_mm, center_distance_mm, angle_deg, note} | {bbox_a, bbox_b} | {interference_mm3, interfere}"
     },
     "verify": {
       "summary": "Check a part or assembly: rebuild (timed), rebuild errors, bodies, bounding box, volume, mass, material, sketches not fully defined; optional expected values KEY=VALUE (mass_kg, volume_mm3, x, y, z, bodies) within --tol percent.",
@@ -635,13 +644,13 @@
         {
           "name": "--a",
           "kind": "option",
-          "help": "first entity",
+          "help": "first entity; 'selected' = the user's selected face / edge / plane (1st for --a, next for --b)",
           "required": true
         },
         {
           "name": "--b",
           "kind": "option",
-          "help": "second entity",
+          "help": "second entity; 'selected' = the user's selected face / edge / plane (1st for --a, next for --b)",
           "required": true
         },
         {
@@ -1285,6 +1294,183 @@
         }
       ],
       "result": "{doc, view, assembly, inserted, boms[{rows, matches_assembly, differs}], balloons, ok, saved}"
+    },
+    "move": {
+      "summary": "Move or turn one assembly component in one call: --by DX,DY,DZ, --to X,Y,Z (its origin, mm), --rotate AXIS:DEG[@X,Y,Z] (axis x|y|z or a direction), --like REF (REF's exact position and orientation), --mirror-of REF --plane x|y|z [--at MM] (where a symmetric part sits mirrored from REF). Applied in that order: like / mirror-of, rotate, to, by. Mates are solved after: held_back_by_mates_mm says they pulled it back.",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "component",
+          "kind": "text",
+          "required": true,
+          "help": "component name (PART-1, SUB-1/PART-2) or a pattern matching one"
+        },
+        {
+          "name": "--by",
+          "kind": "option",
+          "help": "DX,DY,DZ mm in assembly coordinates"
+        },
+        {
+          "name": "--to",
+          "kind": "option",
+          "help": "X,Y,Z mm: where its origin goes"
+        },
+        {
+          "name": "--rotate",
+          "kind": "option",
+          "help": "AXIS:DEG, about its own origin or @X,Y,Z"
+        },
+        {
+          "name": "--like",
+          "kind": "option",
+          "help": "another component: take its position and orientation"
+        },
+        {
+          "name": "--mirror-of",
+          "kind": "option",
+          "help": "another component: sit where it would mirrored about --plane"
+        },
+        {
+          "name": "--plane",
+          "kind": "option",
+          "choices": [
+            "x",
+            "y",
+            "z"
+          ],
+          "help": "normal of the mirror plane (x = the YZ plane)"
+        },
+        {
+          "name": "--at",
+          "kind": "option",
+          "number": true,
+          "help": "mirror plane offset mm along its normal (default 0)"
+        },
+        {
+          "name": "--float",
+          "kind": "flag",
+          "help": "a fixed component is floated first (else refused)"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{doc, component, from_mm, to_mm, mates, held_back_by_mates_mm?, wanted_mm?, rebuild_errors, saved}"
+    },
+    "table": {
+      "summary": "Drawing tables (general / BOM / revision) in one call: no arguments lists them (id, sheet, view, size, first rows; --show every cell); --rows FILE fills one from pasted rows (tab separated as copied from Excel or the chat; rows added / deleted to fit, from --start row); R,C=TEXT sets cells (0-based); --row-height MM evens the rows; --new top-right|top-left|bottom-right|bottom-left [--cols N] inserts a general table on the current sheet. Pick the table with --table ID or --selected. `swx table --rows -` reads the rows from stdin.",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "cells",
+          "kind": "list",
+          "pattern": "R,C=TEXT",
+          "help": "cells to set, 0-based row,column"
+        },
+        {
+          "name": "--table",
+          "kind": "option",
+          "help": "table id from the list"
+        },
+        {
+          "name": "--selected",
+          "kind": "flag",
+          "help": "the table the user selected"
+        },
+        {
+          "name": "--show",
+          "kind": "flag",
+          "help": "list: every cell, not the first 3 rows"
+        },
+        {
+          "name": "--rows",
+          "kind": "option",
+          "help": "a text file of rows (tab separated); '-' = stdin (swx writes it to a file)"
+        },
+        {
+          "name": "--start",
+          "kind": "option",
+          "number": true,
+          "help": "first row --rows fills (1 keeps a header row)"
+        },
+        {
+          "name": "--row-height",
+          "kind": "option",
+          "number": true,
+          "help": "every row this high, mm"
+        },
+        {
+          "name": "--new",
+          "kind": "option",
+          "choices": [
+            "top-right",
+            "top-left",
+            "bottom-right",
+            "bottom-left"
+          ],
+          "help": "insert a general table at this sheet corner (10 mm in)"
+        },
+        {
+          "name": "--cols",
+          "kind": "option",
+          "number": true,
+          "help": "columns of a --new table (default: from --rows)"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{doc, tables[{id, sheet, view, rows, cols, first_rows}]} | {rows_cols_before, rows_cols, changed[], cells, row_heights_mm, warning?, saved}"
+    },
+    "display_state": {
+      "summary": "Display states of an assembly's active configuration: no arguments lists them; --add NAME (created and activated), --activate NAME; --show A,B[,PATTERN*] --others hide|transparent (in the active display state: those components as they are, every other top-level one hidden or transparent); --component NAME --use STATE (the display state a sub-assembly shows; when SolidWorks refuses, the answer says how to do it by hand).",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "--add",
+          "kind": "option",
+          "help": "new display state name"
+        },
+        {
+          "name": "--activate",
+          "kind": "option",
+          "help": "display state to activate"
+        },
+        {
+          "name": "--show",
+          "kind": "option",
+          "help": "components to keep as they are, comma separated (names or patterns)"
+        },
+        {
+          "name": "--others",
+          "kind": "option",
+          "choices": [
+            "hide",
+            "transparent"
+          ],
+          "help": "what happens to every other top-level component (default transparent)"
+        },
+        {
+          "name": "--component",
+          "kind": "option",
+          "help": "a sub-assembly component"
+        },
+        {
+          "name": "--use",
+          "kind": "option",
+          "help": "its referenced display state"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{doc, config, added?, activated?, shown[], hidden? | transparent?, component?, was?, now?, by_hand?, display_states[], saved}"
     }
   }
 }

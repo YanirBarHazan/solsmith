@@ -73,6 +73,12 @@ def r3(v, k=MM):
     return [round(x * k, 4) for x in v]
 
 
+def config_name(doc):
+    """The active configuration's name; a drawing has none ('-'): `card` on a drawing crashed on it (2026-12-10 log)."""
+    cfg = doc.ConfigurationManager.ActiveConfiguration if doc.GetType() != 3 else None
+    return cfg.Name if cfg is not None else "-"
+
+
 class Worker:
     def __init__(self):
         self.sw = c.connect()
@@ -256,7 +262,7 @@ class Worker:
         doc, args = self.target(args)
         r = {"doc": doc.GetTitle(), "path": doc.GetPathName(), "kind": DOC_TYPES.get(doc.GetType()),
              "unsaved_changes": bool(doc.GetSaveFlag()),
-             "config": doc.ConfigurationManager.ActiveConfiguration.Name,
+             "config": config_name(doc),
              "selection": self.selection(doc), "size": self.size(doc)}
         if "--full" in (args or []):
             r.update(equations=self.equations(doc), features=self.features(doc))
@@ -358,7 +364,7 @@ class Worker:
             with open(cf, encoding="utf-8") as fh:
                 old = json.load(fh)
         lim = 10 ** 6 if "--full" in args else 40
-        L = [f"CARD {doc.GetTitle()} ({st['kind']}) config={doc.ConfigurationManager.ActiveConfiguration.Name}"
+        L = [f"CARD {doc.GetTitle()} ({st['kind']}) config={config_name(doc)}"
              f" of {st['configs']} unsaved={'yes' if doc.GetSaveFlag() else 'no'}",
              f"path {path}"]
         if st["globals"]:
@@ -723,6 +729,15 @@ class Worker:
 
     def hole(self, args):
         return swtools.hole(self, args)
+
+    def move(self, args):
+        return swtools.move(self, args)
+
+    def table(self, args):
+        return swtools.table(self, args)
+
+    def display_state(self, args):
+        return swtools.display_state(self, args)
 
     # ---------- fillet ----------
     def link_new_global(self, doc, feat, var, value):

@@ -162,7 +162,9 @@ the warnings before answering a complaint; a warning that repeats is a fix to th
   `components`, `mass`, `measure`, `verify`, `drawing_check`, `export`, `rebuild`, `component_state`,
   `feature_state`, `property`, `material`, `insert_component`, `mate`, `replace_component`, `make_drawing`,
   `open`, `close_doc`, `save_as`, `configuration`, `component_config`, `sheet`, `drawing_bom`, `chamfer`, `undo`,
-  `pattern_components`, `mirror_components`, `sweep`, `add_view`, `dimension_view`, `hole`
+  `pattern_components`, `mirror_components`, `sweep`, `add_view`, `dimension_view`, `hole`, `move`, `table`
+  (fill a drawing table from pasted rows), `display_state`; `run - <<'EOF'` runs code inline, `help MODULE` gives
+  signatures; answers are cut at 1500 characters with the rest in logs/
   (`python swx.py` lists their arguments; checked live by `live_tools_test.py` on a copy of an assembly)
   (`references/panel.md`).
   `status` / `cancel` answer at once while a script runs: `cancel` (also the tab's Stop, a timeout - 600 s by

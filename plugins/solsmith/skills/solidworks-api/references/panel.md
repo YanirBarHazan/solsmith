@@ -23,6 +23,11 @@ No add-in, no C#, no registry, no admin rights. Tested on 2019 SP3 (2026-11-18).
     python swx.py fillet R [--edges selected|x|y|z] [--name N] [--var V]   radius driven by a new global
     python swx.py save
     python swx.py run script.py [--timeout S]  ready names: sw, doc, c (sw_common), swcad, PartBuilder, T, step
+    python swx.py run - <<'EOF' ... EOF        the same, the code inline from stdin (or `run -c "CODE"`): one tool
+                                               call instead of Write + run, and the code is not in the chat twice;
+                                               swx keeps it in logs/run-HHMMSS-NNN.py for a re-run
+    python swx.py help [MODULE[.FUNCTION]]     signatures + first doc line (ast, no import): `help asmtools` is 6 k
+                                               characters instead of Reading 49 k; MODULE.FUNCTION = its whole doc
     python swx.py status                       what runs now, for how long, its last step (answers at once)
     python swx.py cancel                       stop the running script at its next step; the worker stays up
 Stopping (`swctl.py`): a reader thread answers `status`, `cancel` and (while busy) `ping` at once; the command
@@ -53,6 +58,46 @@ Live check of all of this on a real SolidWorks (a minute, hidden documents only)
 The worker starts with the tab, or by hand: `pythonw swpanel_worker.py` (writes `~/.solidworks-api/swpanel/
 worker.json`: port + token, 127.0.0.1 only). Fast mode is on only while a command runs.
 Measured: `info` 0.12 s (1.9 s before fast mode), `set` + rebuild + measure 0.2 s.
+
+### Short answers
+Every `swx` answer (a script's prints + its result) is cut at 1500 characters (`SHORT_MAX`); the whole of it goes
+to `logs/<cmd>-HHMMSS-NNN.txt` in the working folder and the cut answer ends with that path - Grep / Read it when
+the detail is needed. `--full` or `SWX_SHORT=0` prints everything. Why: in the 2026-12-10 logs about a quarter of
+a long chat's context was tool output that every later call re-read.
+
+### One-call commands for the common edits (swtools.py)
+The structured tools (`components`, `mass`, `measure`, `verify`, `mate`, `insert_component`, ... - `python swx.py`
+lists them all) and three more from the 2026-12-10 logs, where each request cost a script or several:
+
+    move PART-1 [--by DX,DY,DZ] [--to X,Y,Z] [--rotate AXIS:DEG[@X,Y,Z]] [--like REF]
+                [--mirror-of REF --plane x|y|z [--at MM]] [--float]
+        Sets the component transform (IComponent2.Transform2), rebuilds, reads it back. Order: like / mirror-of,
+        rotate, to, by. --mirror-of places a symmetric part where REF would be mirrored about the plane x|y|z = at
+        (the frame stays right-handed: the local axis most along the plane normal is turned back - a part that is
+        not symmetric needs mirror_components' opposite-hand version). Answer: from_mm, to_mm, mates;
+        held_back_by_mates_mm + wanted_mm when its mates pulled it back. A fixed component is refused unless
+        --float.
+    measure --a PART-1 [--b PART-2] --bbox | --interference
+        Bounding box of one or two components (assembly mm), or the interference volume between two (components
+        of a sub-assembly count for it).
+    mate ... --a selected [--b selected]
+        The user's selected face / edge / plane (first selected for --a, next for --b) instead of a name.
+    table [--show]                                   every table on the drawing: id, sheet, view, size, first rows
+    table --table ID|--selected --rows FILE|- [--start R] [R,C=TEXT ...] [--row-height MM]
+    table --new top-right|top-left|bottom-right|bottom-left [--cols N] [--rows FILE]
+        Fill a general / BOM table from pasted rows (tab separated, as copied from Excel; ' | ' or 2+ spaces also
+        split), adding / deleting rows to fit; set single cells; even the row heights; or insert a general table
+        10 mm in from a sheet corner. `--rows -` reads stdin. Answer: rows before / after, the cells (40 rows),
+        the distinct row heights - a row that stays taller is wrapped text, say so.
+    display_state [--add NAME | --activate NAME] [--show A,B* --others hide|transparent]
+                  [--component SUB-1 --use STATE]
+        Display states of the active configuration. --show keeps the named components as they are and hides the
+        other top-level ones or makes them transparent (selected + AssemblyDoc.SetComponentTransparent, as
+        Change Transparency by hand - SetMaterialPropertyValues2 per component threw or returned False in the
+        log). --component --use sets a sub-assembly's referenced display state (early-bound, then a property put
+        by dispatch id); SolidWorks 2019 refused it from a script in the log, so when both fail the answer says
+        `by_hand` - one call, no third blind try.
+Live check (hidden test copy only): `python live_tools_test.py COPY.SLDASM`.
 
 ## The tab
 Install / update / check: `python install_panel.py [--check|--remove]` (SKILL.md Step 0 A - copies the skill to

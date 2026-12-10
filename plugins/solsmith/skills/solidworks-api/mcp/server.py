@@ -44,7 +44,8 @@ TOOL_FOR = {"ping": "solidworks_status", "card": "model_card", "info": "model_in
             "drawing_bom": "drawing_bom", "chamfer": "add_chamfer", "undo": "undo",
             "pattern_components": "pattern_components", "mirror_components": "mirror_components",
             "sweep": "sweep_global", "add_view": "add_drawing_view", "dimension_view": "dimension_drawing_view",
-            "hole": "add_hole"}
+            "hole": "add_hole", "move": "move_component", "table": "drawing_table",
+            "display_state": "display_states"}
 
 INSTRUCTIONS = """You drive the user's running SolidWorks as a senior mechanical engineer would.
 Before any design work call engineering_guide("index") once and follow it. The rules that matter most:
@@ -451,6 +452,46 @@ def add_hole(size: str, at_mm: str, kind: Literal["clearance", "tap", "drill"] =
         if v is not None:
             a += [flag, str(v)]
     return _call("hole", a + _d(doc))
+
+
+def _opts(pairs):
+    a = []
+    for flag, v in pairs:
+        if v is not None and v is not False:
+            a += [flag] if v is True else [flag, str(v)]
+    return a
+
+
+@server.tool(name="move_component", annotations=CHANGE, description=_desc("move"))
+def move_component(component: str, by_mm: str | None = None, to_mm: str | None = None, rotate: str | None = None,
+                   like: str | None = None, mirror_of: str | None = None,
+                   plane: Literal["x", "y", "z"] | None = None, at_mm: float | None = None, float_fixed: bool = False,
+                   doc: str | None = None) -> str:
+    return _call("move", [component] + _opts((("--by", by_mm), ("--to", to_mm), ("--rotate", rotate),
+                                              ("--like", like), ("--mirror-of", mirror_of), ("--plane", plane),
+                                              ("--at", at_mm), ("--float", float_fixed))) + _d(doc))
+
+
+@server.tool(name="drawing_table", annotations=CHANGE, description=_desc("table"))
+def drawing_table(table: str | None = None, selected: bool = False, show: bool = False, rows: str | None = None,
+                  start: int | None = None, cells: dict[str, str] | None = None, row_height_mm: float | None = None,
+                  new: Literal["top-right", "top-left", "bottom-right", "bottom-left"] | None = None,
+                  cols: int | None = None, doc: str | None = None) -> str:
+    """rows: the pasted rows themselves (tab separated); written to a file for the worker."""
+    path = swx.stdin_file("table", rows, ".txt") if rows else None
+    return _call("table", [f"{k}={v}" for k, v in (cells or {}).items()]
+                 + _opts((("--table", table), ("--selected", selected), ("--show", show), ("--rows", path),
+                          ("--start", start), ("--row-height", row_height_mm), ("--new", new), ("--cols", cols)))
+                 + _d(doc))
+
+
+@server.tool(name="display_states", annotations=CHANGE, description=_desc("display_state"))
+def display_states(add: str | None = None, activate: str | None = None, show: str | None = None,
+                   others: Literal["hide", "transparent"] | None = None, component: str | None = None,
+                   use: str | None = None, doc: str | None = None) -> str:
+    return _call("display_state", _opts((("--add", add), ("--activate", activate), ("--show", show),
+                                         ("--others", others), ("--component", component), ("--use", use)))
+                 + _d(doc))
 
 
 @server.tool(name="worker_status", annotations=READ, description=contract.COMMANDS["status"]["summary"])

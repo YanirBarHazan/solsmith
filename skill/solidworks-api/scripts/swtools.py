@@ -211,7 +211,11 @@ def measure(w, args):
     planes, axes, points. 0 mm between two components = they touch or overlap (asm_check --interference)."""
     doc, rest = w.target(args)
     need(doc, "model", "measure")
-    _pos, opt, _fl = parse(rest, options=("--a", "--b"))
+    _pos, opt, fl = parse(rest, flags=("--bbox", "--interference"), options=("--a", "--b"))
+    if fl:
+        return measure_extra(w, doc, opt, fl)
+    if not opt.get("--b"):
+        raise ValueError("measure: --a and --b (or --a with --bbox)")
     doc.ClearSelection2(True)
     try:
         ka = _select_entity(w, doc, opt["--a"], False)
@@ -613,9 +617,13 @@ def mate(w, args):
     if kind in ("distance", "angle") and val is None:
         raise ValueError(f"mate --type {kind} needs --value ({'mm' if kind == 'distance' else 'degrees'})")
     asm = T(doc, "IAssemblyDoc")
+    picked = _selected_entities(doc, [opt["--a"], opt["--b"]])
     doc.ClearSelection2(True)
-    _select_entity(w, doc, opt["--a"], False, 1)
-    _select_entity(w, doc, opt["--b"], True, 1)
+    for i, name in enumerate((opt["--a"], opt["--b"])):
+        if name == "selected":
+            _reselect(doc, picked.pop(0), i > 0)
+        else:
+            _select_entity(w, doc, name, i > 0, 1)
     d = (val or 0.0) / MM if kind == "distance" else 0.0
     ang = (val or 0.0) * 3.141592653589793 / 180 if kind == "angle" else 0.0
     align = ALIGN[opt.get("--align", "closest")]
@@ -644,6 +652,32 @@ def mate(w, args):
     r["rebuild_errors"] = w.errors(doc)
     r["saved"] = False
     return r
+
+
+def _selected_entities(doc, names):
+    """The user's selection, in order, for --a selected / --b selected (faces, edges, planes picked in the model)."""
+    n = sum(1 for x in names if x == "selected")
+    if not n:
+        return []
+    sm = doc.SelectionManager
+    got = [sm.GetSelectedObject6(i, -1) for i in range(1, sm.GetSelectedObjectCount2(-1) + 1)]
+    if len(got) < n:
+        raise RuntimeError(f"--a/--b selected: {n} selected item(s) needed, {len(got)} selected in {doc.GetTitle()}")
+    return got[:n]
+
+
+def _reselect(doc, obj, append):
+    """Select a picked object again with mark 1 (AddMate5 reads marks): faces / edges are IEntity, planes IFeature."""
+    sd = T(doc.SelectionManager, "ISelectionMgr").CreateSelectData()
+    sd.Mark = 1
+    for iface, call in (("IEntity", lambda o: o.Select4(append, sd)), ("IFeature", lambda o: o.Select2(append, 1)),
+                        ("IComponent2", lambda o: o.Select4(append, sd, False))):
+        try:
+            if call(T(obj, iface)):
+                return
+        except Exception:
+            continue
+    raise RuntimeError("the selected item cannot be selected again for the mate: name it instead (PL_X@PART-1)")
 
 
 def last_mate(doc):
@@ -1659,4 +1693,397 @@ def _hole(w, doc, pos, opt):
     r.update(points_mm=[[round(v * MM, 3) for v in p] for p in pts],
              volume_removed_mm3=round(vol0 - vol1, 3) if vol0 is not None and vol1 is not None else None,
              rebuild_errors=w.errors(doc), saved=False)
+    return r
+
+
+# ================================================================ move, tables, display states (the 2026-12-10 logs)
+# The three requests that cost the most steps in the tab's logs: placing a component like another one (5 turns,
+# ~40 calls), updating a drawing table (3 times in one day, a ~1.3k-char script each, 3 binding errors) and display
+# states / transparency (2 requests, both failed by script). One command each.
+def _xyz(text, what="X,Y,Z"):
+    v = [float(x) for x in str(text).replace(";", ",").split(",")]
+    if len(v) != 3:
+        raise ValueError(f"{what}: three numbers, e.g. 10,0,-5 (mm)")
+    return v
+
+
+AXES = {"x": (1.0, 0.0, 0.0), "y": (0.0, 1.0, 0.0), "z": (0.0, 0.0, 1.0)}
+
+
+def _rot(axis, deg):
+    """3x3 rotation (column vectors) about a unit axis by deg."""
+    import math
+    x, y, z = axis
+    n = math.sqrt(x * x + y * y + z * z)
+    x, y, z = x / n, y / n, z / n
+    c, s, C_ = math.cos(math.radians(deg)), math.sin(math.radians(deg)), 1 - math.cos(math.radians(deg))
+    return [[c + x * x * C_, x * y * C_ - z * s, x * z * C_ + y * s],
+            [y * x * C_ + z * s, c + y * y * C_, y * z * C_ - x * s],
+            [z * x * C_ - y * s, z * y * C_ + x * s, c + z * z * C_]]
+
+
+def _mul(m, v):
+    return [sum(m[i][j] * v[j] for j in range(3)) for i in range(3)]
+
+
+def frame_of(data):
+    """SolidWorks MathTransform.ArrayData -> (axes [X, Y, Z] of the component in assembly space, origin mm)."""
+    d = list(data)
+    return [d[0:3], d[3:6], d[6:9]], [v * MM for v in d[9:12]]
+
+
+def data_of(axes, origin_mm, scale=1.0):
+    return [*axes[0], *axes[1], *axes[2], *[v / MM for v in origin_mm], scale, 0.0, 0.0, 0.0]
+
+
+def rotate_frame(axes, origin, axis, deg, about=None):
+    """Turn a component's frame about an assembly axis through `about` (default: its own origin)."""
+    r = _rot(axis, deg)
+    p = origin if about is None else about
+    o = [a - b for a, b in zip(origin, p)]
+    return [_mul(r, a) for a in axes], [a + b for a, b in zip(_mul(r, o), p)]
+
+
+def mirror_frame(axes, origin, normal, offset_mm=0.0):
+    """Where a symmetric part sits when mirrored about the plane n.x = offset: every axis and the origin reflected,
+    then the local axis most along n turned back so the frame stays right-handed (a component cannot be placed
+    left-handed: the part is assumed symmetric about its own plane across that axis - else use mirror_components,
+    which makes an opposite-hand version)."""
+    n = list(normal)
+    ln = sum(v * v for v in n) ** 0.5
+    n = [v / ln for v in n]
+
+    def refl(v, off=0.0):
+        d = sum(a * b for a, b in zip(v, n)) - off
+        return [a - 2 * d * b for a, b in zip(v, n)]
+    ax = [refl(a) for a in axes]
+    k = max(range(3), key=lambda i: abs(sum(a * b for a, b in zip(axes[i], n))))
+    ax[k] = [-v for v in ax[k]]
+    return ax, refl(origin, offset_mm)
+
+
+def _comp_frame(c):
+    return frame_of(T(c.Transform2, "IMathTransform").ArrayData)
+
+
+def _set_frame(w, c, axes, origin):
+    import pythoncom
+    from win32com.client import VARIANT
+    mu = w.sw.GetMathUtility()
+    xf = mu.CreateTransform(VARIANT(pythoncom.VT_ARRAY | pythoncom.VT_R8, data_of(axes, origin)))
+    c.Transform2 = xf
+
+
+def _one_comp(doc, name):
+    found = match_comps(doc, name)
+    exact = [x for x in found if x.Name2.lower() == name.lower() or x.Name2.split("/")[-1].lower() == name.lower()]
+    found = exact or found
+    if len(found) != 1:
+        raise KeyError(f"{name!r} matches {len(found)} components: {[x.Name2 for x in found[:8]]} - give one name")
+    return found[0]
+
+
+def move(w, args):
+    """Move / turn one component: --by DX,DY,DZ, --to X,Y,Z (its origin), --rotate AXIS:DEG (about its origin, or
+    @X,Y,Z), --like REF (REF's exact position and orientation), --mirror-of REF --plane x|y|z [--at MM] (where a
+    symmetric part sits mirrored from REF). Steps combine in that order: like / mirror-of, rotate, to, by. Mates
+    are solved after: the answer says when they pulled it back (then it is held there - change or suppress the
+    mates, or move what it is mated to)."""
+    doc, rest = w.target(args)
+    need(doc, "assembly", "move")
+    pos, opt, fl = parse(rest, flags=("--float",),
+                         options=("--by", "--to", "--rotate", "--like", "--mirror-of", "--plane", "--at"))
+    if not pos:
+        raise ValueError("move: the component name first, e.g. move CABLE-2 --by 0,0,25")
+    c = _one_comp(doc, pos[0])
+    if c.IsFixed():
+        if "--float" not in fl:
+            raise RuntimeError(f"{c.Name2} is fixed: pass --float to float it and move it (or move what holds it)")
+        c.Select4(False, None, False)
+        T(doc, "IAssemblyDoc").UnfixComponent()
+        doc.ClearSelection2(True)
+    axes, org = _comp_frame(c)
+    before = [round(v, 3) for v in org]
+    if opt.get("--like"):
+        axes, org = _comp_frame(_one_comp(doc, opt["--like"]))
+    if opt.get("--mirror-of"):
+        p = opt.get("--plane", "")
+        if p.lower() not in AXES:
+            raise ValueError("--mirror-of needs --plane x|y|z (the normal of the mirror plane; --at its offset mm)")
+        ra, ro = _comp_frame(_one_comp(doc, opt["--mirror-of"]))
+        axes, org = mirror_frame(ra, ro, AXES[p.lower()], float(opt.get("--at", 0)))
+    if opt.get("--rotate"):
+        spec, _, about = opt["--rotate"].partition("@")
+        ax, _, deg = spec.partition(":")
+        axis = AXES.get(ax.lower()) or _xyz(ax, "--rotate axis")
+        axes, org = rotate_frame(axes, org, axis, float(deg), _xyz(about) if about else None)
+    if opt.get("--to"):
+        org = _xyz(opt["--to"], "--to")
+    if opt.get("--by"):
+        org = [a + b for a, b in zip(org, _xyz(opt["--by"], "--by"))]
+    want = [round(v, 3) for v in org]
+    _set_frame(w, c, axes, org)
+    doc.EditRebuild3()
+    _ax, got = _comp_frame(c)
+    got = [round(v, 3) for v in got]
+    off = max(abs(a - b) for a, b in zip(got, want))
+    r = {"doc": doc.GetTitle(), "component": c.Name2, "from_mm": before, "to_mm": got,
+         "mates": len(c.GetMates() or ())}
+    if off > 0.01:
+        r["held_back_by_mates_mm"] = round(off, 3)
+        r["wanted_mm"] = want
+    r.update(rebuild_errors=w.errors(doc), saved=False)
+    return r
+
+
+def _bbox(c):
+    b = c.GetBox(False, False)
+    if not b:
+        return None
+    lo, hi = [v * MM for v in b[:3]], [v * MM for v in b[3:6]]
+    return {"min_mm": [round(v, 3) for v in lo], "max_mm": [round(v, 3) for v in hi],
+            "size_mm": [round(h - l, 3) for l, h in zip(lo, hi)]}
+
+
+def measure_extra(w, doc, opt, fl):
+    """measure --bbox / --interference (components only)."""
+    r = {"a": opt["--a"]}
+    a = _one_comp(doc, opt["--a"]) if doc.GetType() == 2 else None
+    if "--bbox" in fl:
+        if a is not None:
+            r["bbox_a"] = _bbox(a)
+        else:
+            r["bbox_a"] = {"size_mm": (w.size(doc) or {}).get("bbox_mm")}
+        if opt.get("--b") and doc.GetType() == 2:
+            r["b"], r["bbox_b"] = opt["--b"], _bbox(_one_comp(doc, opt["--b"]))
+    if "--interference" in fl:
+        need(doc, "assembly", "measure --interference")
+        if not opt.get("--b"):
+            raise ValueError("measure --interference needs --a and --b (two components)")
+        b = _one_comp(doc, opt["--b"])
+        names = {a.Name2, b.Name2}
+        vol = 0.0
+        for key, v in _interferences(doc).items():
+            pair = set(key.split(" + "))
+            if any(n in pair or any(p.startswith(n + "/") for p in pair) for n in names) and \
+                    all(any(p == n or p.startswith(n + "/") for p in pair) for n in names):
+                vol += v
+        r.update(b=opt["--b"], interference_mm3=round(vol, 3), interfere=vol > 1e-6)
+    return r
+
+
+# ---------- drawing tables
+def _tables(doc):
+    """[(id, sheet, view, ITableAnnotation)] of every table on the drawing (general, BOM, revision, hole)."""
+    out = []
+    for sheet_name, sv, views in _views_by_sheet(T(doc, "IDrawingDoc")):
+        for v in [sv] + views:
+            for ta in (v.GetTableAnnotations() or ()):
+                out.append((len(out) + 1, sheet_name, v.GetName2(), T(ta, "ITableAnnotation")))
+    return out
+
+
+def _cells(t, limit=None):
+    rows = range(t.RowCount if limit is None else min(limit, t.RowCount))
+    return [[t.Text(r, c) for c in range(t.ColumnCount)] for r in rows]
+
+
+def parse_rows(text):
+    """Pasted rows -> [[cells]]: tab separated (Excel / the chat), else ' | ' or 2+ spaces; empty lines dropped."""
+    import re
+    out = []
+    for line in str(text).splitlines():
+        if not line.strip():
+            continue
+        if "\t" in line:
+            cells = line.split("\t")
+        elif " | " in line:
+            cells = line.split(" | ")
+        else:
+            cells = re.split(r"\s{2,}", line.strip())
+        out.append([x.strip() for x in cells])
+    return out
+
+
+def table(w, args):
+    """Drawing tables in one call: list them (--show: every cell of one), fill one from pasted rows (--rows FILE,
+    tab separated: rows are added / deleted to fit, text set, from --start row), set cells (R,C=TEXT, 0-based),
+    --row-height MM for every row, or --new top-right|top-left|bottom-right|bottom-left --cols N (a general table
+    on the current sheet). Pick the table with --table ID (from the list) or --selected."""
+    doc, rest = w.target(args)
+    need(doc, "drawing", "table")
+    pos, opt, fl = parse(rest, flags=("--selected", "--show"),
+                         options=("--table", "--rows", "--start", "--row-height", "--new", "--cols"))
+    r = {"doc": doc.GetTitle()}
+    if opt.get("--new"):
+        drw = T(doc, "IDrawingDoc")
+        sheet_w, sheet_h = (v * MM for v in _sheet_size(drw))
+        rows_in = parse_rows(open(opt["--rows"], encoding="utf-8").read()) if opt.get("--rows") else []
+        cols = int(opt.get("--cols") or (max(len(x) for x in rows_in) if rows_in else 2))
+        corner = opt["--new"]
+        anchor = {"top-left": 1, "top-right": 2, "bottom-left": 3, "bottom-right": 4}.get(corner)
+        if anchor is None:
+            raise ValueError("--new top-right|top-left|bottom-right|bottom-left")
+        m = 10.0
+        x = m if "left" in corner else sheet_w - m
+        y = sheet_h - m if "top" in corner else m
+        ta = drw.InsertTableAnnotation2(False, x / MM, y / MM, anchor, "", max(1, len(rows_in)), cols)
+        if ta is None:
+            raise RuntimeError("SolidWorks did not insert the table (is a sheet active and not locked?)")
+        t = T(ta, "ITableAnnotation")
+        r["new"] = {"corner": corner, "at_mm": [round(x, 1), round(y, 1)]}
+    else:
+        tabs = _tables(doc)
+        if "--selected" in fl:
+            o = doc.SelectionManager.GetSelectedObject6(1, -1)
+            if o is None:
+                raise RuntimeError("nothing selected: select the table in the drawing, or give --table ID")
+            try:
+                t = T(o, "ITableAnnotation")
+                t.RowCount
+            except Exception:
+                raise RuntimeError("the selection is not a table") from None
+        elif opt.get("--table"):
+            hit = [x for x in tabs if str(x[0]) == opt["--table"]]
+            if not hit:
+                raise KeyError(f"no table {opt['--table']}: there are {len(tabs)}")
+            t = hit[0][3]
+        else:
+            if len(tabs) == 1 and (opt.get("--rows") or pos or opt.get("--row-height")):
+                t = tabs[0][3]
+            elif opt.get("--rows") or pos or opt.get("--row-height"):
+                raise ValueError(f"{len(tabs)} tables on the drawing: pick one with --table ID or --selected")
+            else:
+                r["tables"] = [{"id": i, "sheet": s, "view": v, "rows": x.RowCount, "cols": x.ColumnCount,
+                                "first_rows": _cells(x, 3 if "--show" not in fl else None)} for i, s, v, x in tabs]
+                return r
+    before = [t.RowCount, t.ColumnCount]
+    changed = []
+    if opt.get("--rows"):
+        data = parse_rows(open(opt["--rows"], encoding="utf-8").read())
+        start = int(opt.get("--start", 0))
+        want = start + len(data)
+        while t.RowCount < want:
+            t.InsertRow(4, t.RowCount - 1)              # swTableItemInsertPosition_After
+        while t.RowCount > want and t.RowCount > 1:
+            t.DeleteRow2(t.RowCount - 1, True)
+        cut = [len(x) for x in data if len(x) > t.ColumnCount]
+        for i, row in enumerate(data):
+            for c in range(t.ColumnCount):
+                t.SetText(start + i, c, row[c] if c < len(row) else "")
+        changed.append(f"{len(data)} rows from row {start}")
+        if cut:
+            r["warning"] = f"{len(cut)} row(s) had more than {t.ColumnCount} cells: the extra cells were left out"
+    for a in pos:
+        rc, _, text = a.partition("=")
+        rr, cc = (int(v) for v in rc.split(","))
+        if rr >= t.RowCount or cc >= t.ColumnCount:
+            raise IndexError(f"cell {rr},{cc} is outside the table ({t.RowCount} x {t.ColumnCount}, 0-based)")
+        t.SetText(rr, cc, text)
+        changed.append(f"{rr},{cc}")
+    if opt.get("--row-height"):
+        h = float(opt["--row-height"]) / MM
+        for i in range(t.RowCount):
+            t.SetRowHeight(i, h, 0)
+        changed.append(f"row height {opt['--row-height']} mm")
+    doc.GraphicsRedraw2()
+    r.update(rows_cols_before=before, rows_cols=[t.RowCount, t.ColumnCount], changed=changed,
+             cells=_cells(t, 40), row_heights_mm=sorted({round(t.GetRowHeight(i) * MM, 1) for i in range(t.RowCount)}),
+             saved=False)
+    return r
+
+
+# ---------- display states
+def display_state(w, args):
+    """Display states of the active configuration of an assembly: list them; --add NAME (made and activated),
+    --activate NAME; --show A,B[,PATTERN*] with --others hide|transparent (in the active display state: the named
+    components shown as they are, every other top-level one hidden or made transparent); --component NAME --use
+    STATE (the display state a sub-assembly shows)."""
+    doc, rest = w.target(args)
+    need(doc, "assembly", "display_state")
+    _pos, opt, _fl = parse(rest, options=("--add", "--activate", "--show", "--others", "--component", "--use"))
+    cfg = T(doc.ConfigurationManager.ActiveConfiguration, "IConfiguration")
+    states = lambda: list(cfg.GetDisplayStates() or ())  # noqa: E731
+    r = {"doc": doc.GetTitle(), "config": cfg.Name}
+    if opt.get("--add"):
+        if opt["--add"] in states():
+            raise ValueError(f"display state {opt['--add']!r} exists: --activate it")
+        if not cfg.CreateDisplayState(opt["--add"]):
+            raise RuntimeError(f"SolidWorks did not create display state {opt['--add']!r}")
+        cfg.ApplyDisplayState(opt["--add"])
+        r["added"] = opt["--add"]
+    if opt.get("--activate"):
+        if opt["--activate"] not in states():
+            raise KeyError(f"no display state {opt['--activate']!r} in {cfg.Name}: {states()}")
+        cfg.ApplyDisplayState(opt["--activate"])
+        r["activated"] = opt["--activate"]
+    if opt.get("--show"):
+        mode = opt.get("--others", "transparent")
+        if mode not in ("hide", "transparent"):
+            raise ValueError("--others hide|transparent")
+        keep = set()
+        for p in opt["--show"].split(","):
+            keep |= {x.Name2 for x in match_comps(doc, p.strip())}
+        top = comps_of(doc)
+        others = [x for x in top if x.Name2 not in keep and not any(k.startswith(x.Name2 + "/") for k in keep)]
+        for x in top:
+            if x not in others and not x.Visible:
+                x.Visible = 1
+        if mode == "hide":
+            for x in others:
+                x.Visible = 0
+            r["hidden"] = len(others)
+        else:
+            for x in others:
+                x.Visible = 1
+            r.update(_transparent(w, doc, others))
+        r["shown"] = sorted(keep)[:20]
+    if opt.get("--component"):
+        r.update(_use_display_state(doc, _one_comp(doc, opt["--component"]), opt.get("--use")))
+    doc.GraphicsRedraw2()
+    r["display_states"] = states()
+    r["saved"] = False
+    return r
+
+
+def _transparent(w, doc, comps):
+    """Transparent components, as Change Transparency does by hand: select them, AssemblyDoc.SetComponentTransparent
+    (SetMaterialPropertyValues2 per component threw or answered False on all 137 in the 2026-12-10 log)."""
+    doc.ClearSelection2(True)
+    picked = sum(1 for x in comps if x.Select4(True, None, False))
+    ok = False
+    try:
+        ok = T(doc, "IAssemblyDoc").SetComponentTransparent(True)
+    finally:
+        doc.ClearSelection2(True)
+    return {"transparent": picked if ok is not False else 0, "method": "SetComponentTransparent",
+            **({} if ok is not False else {"warning": "SolidWorks refused: select them and use Change Transparency"})}
+
+
+def _use_display_state(doc, c, state):
+    """Which display state a sub-assembly component shows (Component Properties > Referenced Display State).
+    The late-bound property refused to be set in the 2026-12-10 log: early-bound first, then the property put by
+    its dispatch id; if SolidWorks refuses both, the answer says how to do it by hand - no blind third try."""
+    import pythoncom
+    r = {"component": c.Name2, "was": c.ReferencedDisplayState}
+    if not state:
+        return r
+    tried = []
+    try:
+        c.ReferencedDisplayState = state
+    except Exception as e:
+        tried.append(f"early-bound: {e!r}"[:120])
+    if c.ReferencedDisplayState != state:
+        try:
+            ob = c._oleobj_
+            dispid = ob.GetIDsOfNames("ReferencedDisplayState")
+            ob.Invoke(dispid, 0, pythoncom.DISPATCH_PROPERTYPUT, 0, state)
+        except Exception as e:
+            tried.append(f"property put: {e!r}"[:120])
+    doc.EditRebuild3()
+    r["now"] = c.ReferencedDisplayState
+    if r["now"] != state:
+        r["not_set"] = tried
+        r["by_hand"] = ("this SolidWorks does not let the API set it: right-click the component > Component "
+                        f"Properties > Referenced Display State > {state} > OK")
     return r

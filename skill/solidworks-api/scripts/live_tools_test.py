@@ -157,6 +157,30 @@ def main():
         r, s = call("replace_component", stand, "--name", newc, *D)
         check("replace_component", r["ok"], r, s)
 
+    # ---- fewer steps (2026-12-10 logs): move, measure --bbox / --interference, display states, tables
+    r, s = call("measure", "--a", comp_a, "--bbox", *D)
+    check("measure --bbox", r["ok"] and all(v > 0 for v in r["result"]["bbox_a"]["size_mm"]), r, s)
+    r, s = call("measure", "--a", comp_a, "--b", comp_b, "--interference", *D)
+    check("measure --interference", r["ok"] and "interference_mm3" in r["result"], r, s)
+    if newc:
+        r, s = call("insert_component", pin, "--at", "150,0,0", *D)
+        free = (r.get("result") or {}).get("component") if r["ok"] else None
+        if free:
+            r, s = call("move", free, "--by", "0,0,25", *D)
+            check("move --by (free component)", r["ok"] and abs(r["result"]["to_mm"][2] - r["result"]["from_mm"][2]
+                                                                 - 25) < 0.01, r, s)
+            r, s = call("move", free, "--rotate", "z:90", "--to", "150,40,0", *D)
+            check("move --rotate --to", r["ok"] and abs(r["result"]["to_mm"][1] - 40) < 0.01, r, s)
+            r, s = call("move", free, "--mirror-of", free, "--plane", "x", *D)
+            check("move --mirror-of (x -> -x)", r["ok"] and abs(r["result"]["to_mm"][0] + 150) < 0.01, r, s)
+    r, s = call("display_state", *D)
+    check("display_state list", r["ok"] and r["result"]["display_states"], r, s)
+    r, s = call("display_state", "--add", "CLAUDE_DS", "--show", comp_a, "--others", "transparent", *D)
+    check("display_state --add --show --others transparent", r["ok"] and r["result"].get("added") == "CLAUDE_DS"
+          and r["result"].get("transparent", 0) > 0, r, s)
+    r, s = call("display_state", "--show", comp_a, "--others", "hide", *D)
+    check("display_state --others hide", r["ok"] and r["result"].get("hidden", 0) > 0, r, s)
+
     base_out = os.path.join(out, "TEST_drw")
     r, s = call("make_drawing", asm, "--out", base_out, "--close")
     check("make_drawing (assembly: views, BOM)", r["ok"] and os.path.exists(base_out + ".SLDDRW"), r, s)
@@ -199,6 +223,23 @@ def main():
         check("bom inserted + balloons = assembly", r["ok"] and r["result"]["inserted"] and r["result"]["ok"], r, s)
         r, s = call("drawing_bom", *dd)
         check("bom not doubled", r["ok"] and not r["result"]["inserted"], r, s)
+        r, s = call("table", "--new", "top-right", "--cols", "2", *dd)
+        check("table --new (general table, top right)", r["ok"], r, s)
+        r, s = call("table", *dd)
+        tabs = (r.get("result") or {}).get("tables", []) if r["ok"] else []
+        check("table list", len(tabs) >= 2, r, s)
+        rows = os.path.join(out, "rows.txt")
+        with open(rows, "w", encoding="utf-8") as fh:
+            fh.write("92631074045\tLOWER BEAM 4040\n91000100451\tM10 WASHER\n91000100810\tM10 NUT\n")
+        gen = [t for t in tabs if t["cols"] == 2]
+        if gen:
+            r, s = call("table", "--table", str(gen[-1]["id"]), "--rows", rows, "--row-height", "6", *dd)
+            check("table --rows fills + rows added", r["ok"] and r["result"]["rows_cols"][0] == 3
+                  and r["result"]["cells"][2] == ["91000100810", "M10 NUT"], r, s)
+            r, s = call("table", "--table", str(gen[-1]["id"]), "1,1=M10 SPRING WASHER", *dd)
+            check("table R,C=TEXT", r["ok"] and r["result"]["cells"][1][1] == "M10 SPRING WASHER", r, s)
+        r, s = call("card", *dd)
+        check("card on a drawing (no configuration)", r["ok"], r, s)
         r, s = call("sheet", "--scale", "1:4", *dd)
         sc = [x["scale"] for x in (r.get("result") or {}).get("sheets", [])] if r["ok"] else []
         check("sheet --scale 1:4", r["ok"] and "1:4" in sc, r, s)

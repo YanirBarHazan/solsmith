@@ -7,6 +7,9 @@
     python swx.py save [--doc PATH]
     python swx.py snapshot [--doc PATH] [--out X.png] [--view iso|front|top|right]
     python swx.py run my_script.py [--background] [--timeout S]
+    python swx.py run -c "print(doc.GetTitle())"   a script inline: no file to write first
+    python swx.py run - <<'EOF' ... EOF     the script from stdin (a heredoc); kept in logs/ for a re-run
+    python swx.py help [MODULE[.FUNCTION]]  signatures + first doc line of a library module (no need to Read it)
     python swx.py asm_check [--interference] [--motion DRIVER:FOLLOWER=RATIO,...] [--travel PART:AXIS:MIN:MAX] [--full] [--doc PATH]   held, mate errors, motion, travel
     python swx.py gate --plan PLAN.json [--only NAME] [--lang he|en]   acceptance gate of a build plan (no tokens)
     python swx.py release_check [--quick] [--props A,B] [--out DIR] [--lang he|en] [--doc PATH]   pre-release card
@@ -42,6 +45,11 @@
     python swx.py add_view projected|section|detail|model [--of VIEW] [--at X,Y] [--orientation *Isometric] [--scale 2:1]
     python swx.py dimension_view [--view VIEW] [--no-tidy]   model dimensions into views, tidied
     python swx.py hole M6 --at X,Y,Z[;X,Y,Z] [--type clearance|tap|drill] [--depth MM --var V]   Hole Wizard holes
+    python swx.py move PART-1 [--by DX,DY,DZ] [--to X,Y,Z] [--rotate z:90[@X,Y,Z]] [--like REF] [--mirror-of REF --plane x|y|z [--at MM]]
+    python swx.py measure --a PART-1 [--b PART-2] --bbox | --interference   bounding boxes / interference volume
+    python swx.py mate --type concentric --a selected --b AX_C@PART-2   the user's selection as an entity
+    python swx.py table [--show] | [--table ID|--selected] [--rows FILE|-] [--start 1] [R,C=TEXT ...] [--row-height MM] | --new top-right
+    python swx.py display_state [--add N|--activate N] [--show A,B --others hide|transparent] [--component SUB-1 --use STATE]
     python swx.py status            what runs now, for how long, its last step (answers at once, also while busy)
     python swx.py cancel            stop the running script at its next step; the worker stays up
     python swx.py ping
@@ -51,7 +59,9 @@ A `run` is stopped by `cancel`, by its timeout (default 600 s) or when this clie
 process): the worker notices the closed connection. Its result then says `stopped` and what the script left.
 The commands and their arguments: contracts/worker_commands.json (checked here before sending).
 SWX_PRIORITY=low (set by the tab for its background agents): the worker serves the user's waiting commands first.
-Prints JSON; exit code 1 when the command failed.
+Prints JSON; exit code 1 when the command failed. An answer longer than SHORT_MAX characters is cut to its head
+and a pointer to the whole of it in logs/ (the working folder's): one line to read, not 10 k of tool output in the
+conversation - Read / Grep that file when the detail is needed.
 """
 import json
 import os
@@ -63,6 +73,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import contract  # noqa: E402
 
 PANEL = os.path.join(os.path.expanduser("~"), ".solidworks-api", "swpanel")
+SHORT_MAX = 1500       # characters of an answer printed; the rest goes to logs/ (SWX_SHORT=0: print all)
 BUSY_WAIT = 90          # seconds a busy worker may keep a caller waiting before it counts as not running
 START_WAIT = 60         # a cold worker connects to SolidWorks and loads the type library: often more than 25 s
 
@@ -244,16 +255,124 @@ def why_no_worker():
     return SW_HINT.get(sw_state(), "the worker did not start: see ~/.solidworks-api/swpanel/taskpane.log")
 
 
-if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print(__doc__)
-        sys.exit(2)
-    r = call(sys.argv[1], bind_job(sys.argv[1], sys.argv[2:]))
+def log_dir():
+    """logs/ of the working folder (the tab's project folder: Read / Grep reach it without a prompt)."""
+    d = os.environ.get("SWX_LOG_DIR") or os.path.join(os.getcwd(), "logs")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def stdin_file(cmd, text, ext):
+    """Code or rows given inline (-c / stdin) -> a file in logs/, so the worker gets a path as before and the
+    script can be re-run or read later - it was written once, as the command's argument, not with Write first."""
+    path = os.path.join(log_dir(), f"{cmd}-{time.strftime('%H%M%S')}-{os.getpid() % 1000:03d}{ext}")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    return path
+
+
+def inline_args(cmd, args, stdin=None):
+    """run -c CODE | run - (stdin) | table --rows - (stdin) -> the same command with a file path."""
+    args = list(args)
+    rd = (stdin or sys.stdin).read if (stdin or sys.stdin) is not None else (lambda: "")
+    if cmd == "run":
+        if "-c" in args[:-1]:
+            i = args.index("-c")
+            args[i:i + 2] = [stdin_file("run", args[i + 1], ".py")]
+        elif "-" in args:
+            args[args.index("-")] = stdin_file("run", rd(), ".py")
+    for opt in ("--rows",):
+        if opt in args[:-1] and args[args.index(opt) + 1] == "-":
+            args[args.index(opt) + 1] = stdin_file(cmd, rd(), ".txt")
+    return args
+
+
+def shorten(text, limit=SHORT_MAX, name="swx"):
+    """At most `limit` characters; the whole text goes to logs/ and its path ends the short one."""
+    if limit <= 0 or len(text) <= limit:
+        return text
+    path = os.path.join(log_dir(), f"{name}-{time.strftime('%H%M%S')}-{os.getpid() % 1000:03d}.txt")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    head = text[:limit].rsplit("\n", 1)[0] if "\n" in text[:limit] else text[:limit]
+    return f"{head}\n... {len(text) - len(head)} more characters: {path}"
+
+
+def help_text(name=""):
+    """Signatures and the first doc line of the library's public functions / classes, read with ast (no import, no
+    SolidWorks): `help asmtools` instead of reading its 49 k characters. MODULE.NAME: that one's whole docstring."""
+    import ast
+    here = os.path.dirname(os.path.abspath(__file__))
+    if not name:
+        mods = sorted(f[:-3] for f in os.listdir(here) if f.endswith(".py") and not f.startswith(("_", "test")))
+        return "modules: " + ", ".join(mods) + "\npython swx.py help MODULE  |  help MODULE.FUNCTION"
+    mod, _, func = name.partition(".")
+    path = os.path.join(here, mod + ".py")
+    if not os.path.isfile(path):
+        return f"no module {mod!r} in {here}"
+    tree = ast.parse(open(path, encoding="utf-8").read())
+    out = []
+
+    def sig(n):
+        a = n.args
+        parts = [x.arg for x in a.posonlyargs + a.args]
+        defaults = [None] * (len(parts) - len(a.defaults)) + list(a.defaults)
+        ps = [p if d is None else f"{p}={ast.unparse(d)}" for p, d in zip(parts, defaults)]
+        if a.vararg:
+            ps.append("*" + a.vararg.arg)
+        ps += [f"{k.arg}={ast.unparse(d)}" if d is not None else k.arg for k, d in zip(a.kwonlyargs, a.kw_defaults)]
+        if a.kwarg:
+            ps.append("**" + a.kwarg.arg)
+        return f"{n.name}({', '.join(p for p in ps if p not in ('self', 'cls'))})"
+
+    def first(n):
+        d = ast.get_docstring(n) or ""
+        return d.strip().split("\n")[0][:140]
+    for n in tree.body:
+        if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and not n.name.startswith("_"):
+            if func and n.name != func:
+                if isinstance(n, ast.ClassDef):
+                    for m in n.body:
+                        if isinstance(m, ast.FunctionDef) and m.name == func:
+                            return f"{n.name}.{sig(m)}\n{ast.get_docstring(m) or ''}"
+                continue
+            if func:
+                return (sig(n) if isinstance(n, ast.FunctionDef) else f"class {n.name}") + "\n" + \
+                    (ast.get_docstring(n) or "")
+            if isinstance(n, ast.FunctionDef):
+                out.append(f"{sig(n)}  - {first(n)}")
+            else:
+                out.append(f"class {n.name}  - {first(n)}")
+                out += [f"    .{sig(m)}  - {first(m)}" for m in n.body
+                        if isinstance(m, ast.FunctionDef) and (not m.name.startswith("_") or m.name == "__init__")]
+    if func:
+        return f"no {func!r} in {mod}"
+    doc = (ast.get_docstring(tree) or "").strip().split("\n")[0]
+    return f"{mod}: {doc}\n" + "\n".join(out)
+
+
+def main(argv):
     sys.stdout.reconfigure(encoding="utf-8")
-    if r.get("printed"):
-        print(r["printed"].rstrip())
+    if len(argv) < 2:
+        print(__doc__)
+        return 2
+    cmd = argv[1]
+    if cmd == "help":
+        print(help_text(argv[2] if len(argv) > 2 else ""))
+        return 0
+    args = inline_args(cmd, argv[2:])
+    r = call(cmd, bind_job(cmd, args))
+    text = (r.get("printed") or "").rstrip()
     if r.get("result") is not None or not r.get("ok"):
         import brief
-        print(brief.dumps(r.get("result"), 10 ** 6 if "--full" in sys.argv else brief.LIST_MAX))
+        res = brief.dumps(r.get("result"), 10 ** 6 if "--full" in argv else brief.LIST_MAX)
+        text = f"{text}\n{res}" if text else res
+    limit = 0 if "--full" in argv or os.environ.get("SWX_SHORT") == "0" else SHORT_MAX
+    if text:
+        print(shorten(text, limit, cmd))
     print(f"[{'ok' if r.get('ok') else 'FAILED'} {r.get('s', 0)} s]")
-    sys.exit(0 if r.get("ok") else 1)
+    return 0 if r.get("ok") else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
