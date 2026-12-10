@@ -340,6 +340,951 @@
         }
       ],
       "result": "{closed[], kept_unsaved[], kept_visible[]}"
+    },
+    "components": {
+      "summary": "Components of an assembly grouped by file and configuration (= BOM counts) with how they are held (fixed / mated / floating / patterned / suppressed / hidden). Read-only.",
+      "changes_model": false,
+      "args": [
+        {
+          "name": "--full",
+          "kind": "flag",
+          "help": "every component name"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{doc, files, totals{components, suppressed, fixed, floating, mated, patterned, hidden}, rows[{file, config, count, names, suppressed, fixed, floating}]}"
+    },
+    "mass": {
+      "summary": "Mass, volume, surface area and centre of gravity of a part or assembly; names the parts with no SolidWorks material (their mass is not real). Read-only.",
+      "changes_model": false,
+      "args": [
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{doc, mass_kg, volume_mm3, area_mm2, density_kg_m3, center_of_mass_mm, material | parts_without_material, warning}"
+    },
+    "measure": {
+      "summary": "Minimum distance (and angle) between two named entities: components (PART-1, SUB-1/PART-2), planes, axes, points (PL_BASE@PART-1). Clearance between two components; 0 = they touch or overlap. Read-only.",
+      "changes_model": false,
+      "args": [
+        {
+          "name": "--a",
+          "kind": "option",
+          "help": "first entity name",
+          "required": true
+        },
+        {
+          "name": "--b",
+          "kind": "option",
+          "help": "second entity name",
+          "required": true
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{a, b, distance_mm, normal_distance_mm, center_distance_mm, angle_deg, note}"
+    },
+    "verify": {
+      "summary": "Check a part or assembly: rebuild (timed), rebuild errors, bodies, bounding box, volume, mass, material, sketches not fully defined; optional expected values KEY=VALUE (mass_kg, volume_mm3, x, y, z, bodies) within --tol percent.",
+      "changes_model": false,
+      "args": [
+        {
+          "name": "expect",
+          "kind": "list",
+          "pattern": "KEY=VALUE"
+        },
+        {
+          "name": "--tol",
+          "kind": "option",
+          "help": "percent (default 1)",
+          "number": true
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{doc, ok, checks[{check, ok, got}], rebuild_errors, bbox_mm, bodies, volume_mm3, mass_kg, material, sketches_not_fully_defined}"
+    },
+    "drawing_check": {
+      "summary": "Check an existing drawing, every sheet: views and their models, dimensions per view, dangling and off-sheet dimensions, BOM quantities against the assembly. Read-only.",
+      "changes_model": false,
+      "args": [
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{doc, ok, problems[], dims, sheets[{sheet, size_mm, views[{view, model, dims, dangling, off_sheet, bom}]}]}"
+    },
+    "export": {
+      "summary": "Export a copy: STEP / Parasolid / IGES / STL / 3MF / PNG of a part or assembly, PDF (all sheets) / DXF / DWG of a drawing. Default path: next to the document. Never replaces a file without --overwrite.",
+      "changes_model": false,
+      "args": [
+        {
+          "name": "format",
+          "kind": "text",
+          "required": true,
+          "help": "step, x_t, igs, stl, 3mf, png, pdf, dxf, dwg"
+        },
+        {
+          "name": "--out",
+          "kind": "option",
+          "help": "output path"
+        },
+        {
+          "name": "--overwrite",
+          "kind": "flag",
+          "help": "replace an existing file"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{doc, file, kb}"
+    },
+    "rebuild": {
+      "summary": "Force a full rebuild (Ctrl+Q) of a document; the time it took and its rebuild errors.",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{doc, seconds, rebuild_errors}"
+    },
+    "component_state": {
+      "summary": "Suppress / resolve / hide / show / fix / float assembly components by name or file name (* and ? allowed, e.g. BOLT*).",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "--set",
+          "kind": "option",
+          "help": "what to do",
+          "required": true,
+          "choices": [
+            "suppress",
+            "resolve",
+            "hide",
+            "show",
+            "fix",
+            "float"
+          ]
+        },
+        {
+          "name": "--name",
+          "kind": "option",
+          "help": "component or file name pattern",
+          "required": true
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{doc, action, changed[], count, not_changed[], rebuild_errors, saved}"
+    },
+    "feature_state": {
+      "summary": "Suppress / unsuppress (this configuration) or rename one feature. Deleting is not offered: ask the user.",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "--set",
+          "kind": "option",
+          "help": "what to do",
+          "required": true,
+          "choices": [
+            "suppress",
+            "unsuppress",
+            "rename"
+          ]
+        },
+        {
+          "name": "--name",
+          "kind": "option",
+          "help": "the feature's name",
+          "required": true
+        },
+        {
+          "name": "--to",
+          "kind": "option",
+          "help": "new name (rename)"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{doc, feature, suppressed | was, size_before, size_after, rebuild_errors, saved}"
+    },
+    "property": {
+      "summary": "Custom properties (title block, BOM, PDM): without NAME=VALUE list them; with NAME=VALUE ... set them. --config for configuration-specific ones. A value \"SW-Mass@part.SLDPRT\" links to the model.",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "assignments",
+          "kind": "list",
+          "pattern": "NAME=VALUE"
+        },
+        {
+          "name": "--config",
+          "kind": "option",
+          "help": "configuration name"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{doc, properties} or {doc, changed[{name, before, after}], saved}"
+    },
+    "material": {
+      "summary": "Apply a SolidWorks material to a part (exact library name, e.g. 'AISI 304', '6061-T6 (SS)', 'ABS') and report the mass before and after.",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "name",
+          "kind": "text",
+          "required": true,
+          "help": "material name"
+        },
+        {
+          "name": "--db",
+          "kind": "option",
+          "help": "material database (default 'SOLIDWORKS Materials')"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{doc, material_before, material, mass_kg_before, mass_kg, density_kg_m3, saved}"
+    },
+    "insert_component": {
+      "summary": "Insert a part or sub-assembly into the assembly at a point (mm), optional configuration; it floats until mated (mate) unless --fix.",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "file",
+          "kind": "path",
+          "required": true,
+          "help": ".sldprt or .sldasm"
+        },
+        {
+          "name": "--config",
+          "kind": "option",
+          "help": "configuration of the inserted file"
+        },
+        {
+          "name": "--at",
+          "kind": "option",
+          "help": "X,Y,Z in mm (default 0,0,0)"
+        },
+        {
+          "name": "--fix",
+          "kind": "flag",
+          "help": "fix it in place (only a base / skeleton should be fixed)"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{doc, component, file, config, fixed, held, rebuild_errors, saved}"
+    },
+    "mate": {
+      "summary": "Add a mate between two named entities (planes, axes, points: PL_BASE@PART-1, AX_HOLE@PART-2, 'Front Plane' of the assembly). distance (mm) / angle (deg) need --value; --var drives it by a new global variable.",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "--type",
+          "kind": "option",
+          "help": "mate type",
+          "required": true,
+          "choices": [
+            "coincident",
+            "concentric",
+            "perpendicular",
+            "parallel",
+            "tangent",
+            "distance",
+            "angle"
+          ]
+        },
+        {
+          "name": "--a",
+          "kind": "option",
+          "help": "first entity",
+          "required": true
+        },
+        {
+          "name": "--b",
+          "kind": "option",
+          "help": "second entity",
+          "required": true
+        },
+        {
+          "name": "--value",
+          "kind": "option",
+          "help": "mm or degrees",
+          "number": true
+        },
+        {
+          "name": "--align",
+          "kind": "option",
+          "help": "alignment",
+          "choices": [
+            "aligned",
+            "anti",
+            "closest"
+          ]
+        },
+        {
+          "name": "--flip",
+          "kind": "flag",
+          "help": "flip the dimension side"
+        },
+        {
+          "name": "--var",
+          "kind": "option",
+          "help": "new global variable driving the value"
+        },
+        {
+          "name": "--name",
+          "kind": "option",
+          "help": "name for the mate"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{doc, mate, type, value, global, mate_errors, rebuild_errors, saved}"
+    },
+    "replace_component": {
+      "summary": "Replace a component's file (one instance, or --all of them); mates re-attached where SolidWorks can; new mate errors listed.",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "file",
+          "kind": "path",
+          "required": true,
+          "help": "the new .sldprt / .sldasm"
+        },
+        {
+          "name": "--name",
+          "kind": "option",
+          "help": "component name",
+          "required": true
+        },
+        {
+          "name": "--config",
+          "kind": "option",
+          "help": "configuration of the new file"
+        },
+        {
+          "name": "--all",
+          "kind": "flag",
+          "help": "every instance of that file"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{doc, replaced, old_file, new_file, new_mate_errors, rebuild_errors, saved}"
+    },
+    "make_drawing": {
+      "summary": "Make a drawing of a part or assembly: views, model dimensions (parts), BOM + balloons (assemblies), checked (dangling / off-sheet / BOM counts), saved as MODEL_drw.SLDDRW + PDF. Never replaces an existing drawing without --overwrite.",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "model",
+          "kind": "path",
+          "required": true,
+          "help": ".sldprt or .sldasm"
+        },
+        {
+          "name": "--out",
+          "kind": "option",
+          "help": "path without extension (default next to the model: NAME_drw)"
+        },
+        {
+          "name": "--paper",
+          "kind": "option",
+          "help": "A4, A3 (default), A2, A1"
+        },
+        {
+          "name": "--formats",
+          "kind": "option",
+          "help": "exports, comma separated (default pdf; also dxf, dwg, png)"
+        },
+        {
+          "name": "--no-dims",
+          "kind": "flag",
+          "help": "no model dimensions"
+        },
+        {
+          "name": "--no-bom",
+          "kind": "flag",
+          "help": "no BOM"
+        },
+        {
+          "name": "--section",
+          "kind": "flag",
+          "help": "add a section view (parts)"
+        },
+        {
+          "name": "--close",
+          "kind": "flag",
+          "help": "close the drawing after it is saved"
+        },
+        {
+          "name": "--overwrite",
+          "kind": "flag",
+          "help": "replace an existing drawing"
+        }
+      ],
+      "result": "{ok, line, scale, views, dims, dangling, off_sheet, bom_ok, balloons, files, problems}"
+    },
+    "open": {
+      "summary": "Open a part, assembly or drawing: visible and active, or --hidden for background work. Answers with its title and rebuild errors.",
+      "changes_model": false,
+      "args": [
+        {
+          "name": "file",
+          "kind": "path",
+          "required": true,
+          "help": ".sldprt / .sldasm / .slddrw"
+        },
+        {
+          "name": "--hidden",
+          "kind": "flag",
+          "help": "open without showing it"
+        }
+      ],
+      "result": "{doc, kind, path, was_open, visible, rebuild_errors}"
+    },
+    "save_as": {
+      "summary": "Save under a new name (the open document takes it; open assemblies follow), or --copy (the document keeps its name). Never replaces a file without --overwrite.",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "file",
+          "kind": "path",
+          "required": true,
+          "help": "new path, same type"
+        },
+        {
+          "name": "--copy",
+          "kind": "flag",
+          "help": "save a copy"
+        },
+        {
+          "name": "--overwrite",
+          "kind": "flag",
+          "help": "replace an existing file"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{doc, file, was, copy, saved}"
+    },
+    "configuration": {
+      "summary": "Configurations of a part or assembly: list them, --activate NAME, or --add NAME (copied from the active one, then active).",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "--activate",
+          "kind": "option",
+          "help": "configuration to show"
+        },
+        {
+          "name": "--add",
+          "kind": "option",
+          "help": "new configuration name"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{doc, configurations, active_before, active, added, size, rebuild_errors}"
+    },
+    "component_config": {
+      "summary": "Set the configuration an assembly component uses (one instance, or --all matching); mate and rebuild errors after.",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "--name",
+          "kind": "option",
+          "help": "component name or pattern",
+          "required": true
+        },
+        {
+          "name": "--config",
+          "kind": "option",
+          "help": "configuration",
+          "required": true
+        },
+        {
+          "name": "--all",
+          "kind": "flag",
+          "help": "every matching component"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{doc, changed[{component, before, after}], ok, mate_errors, rebuild_errors, saved}"
+    },
+    "sheet": {
+      "summary": "A drawing's sheets: size, scale, projection, format, views; --scale A:B changes the current sheet's scale.",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "--scale",
+          "kind": "option",
+          "help": "e.g. 1:5"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{doc, current, sheets[{sheet, size_mm, scale, projection, format, views}], scale_before}"
+    },
+    "chamfer": {
+      "summary": "Chamfer edges (distance x 45 deg, or --angle); the distance is driven by a new global variable so it can be edited later.",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "distance",
+          "kind": "number",
+          "required": true,
+          "help": "mm"
+        },
+        {
+          "name": "--edges",
+          "kind": "option",
+          "help": "which edges",
+          "choices": [
+            "selected",
+            "x",
+            "y",
+            "z"
+          ]
+        },
+        {
+          "name": "--angle",
+          "kind": "option",
+          "help": "degrees (default 45)",
+          "number": true
+        },
+        {
+          "name": "--name",
+          "kind": "option",
+          "help": "feature name"
+        },
+        {
+          "name": "--var",
+          "kind": "option",
+          "help": "global variable name"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{feature, edges, distance_mm, angle_deg, global, dimension, rebuild_errors, size_before, size_after, saved}"
+    },
+    "undo": {
+      "summary": "Undo the last N operations of a document (Ctrl+Z), e.g. after a stopped script - only when the user chose it. Lists the features removed.",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "steps",
+          "kind": "number",
+          "help": "1 to 50 (default 1)"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{doc, steps, features_removed, features_added, rebuild_errors, saved}"
+    },
+    "pattern_components": {
+      "summary": "Linear (one or two directions) or --circular pattern of components along x / y / z (an origin axis made once) or a named axis / edge; count and spacing are driven by new globals (--var P: P_N, P_S). --modify NAME changes an existing pattern's count / spacing in place.",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "seeds",
+          "kind": "text",
+          "help": "components to pattern: PART-1 or PART-1,PART-2 (* allowed)"
+        },
+        {
+          "name": "--axis",
+          "kind": "option",
+          "help": "x, y, z or a named axis / edge (AX_HOLE@PART-1)"
+        },
+        {
+          "name": "--count",
+          "kind": "option",
+          "help": "instances in direction 1, seed included",
+          "number": true
+        },
+        {
+          "name": "--spacing",
+          "kind": "option",
+          "help": "mm (linear) or total angle in degrees (circular, default 360)",
+          "number": true
+        },
+        {
+          "name": "--axis2",
+          "kind": "option",
+          "help": "second direction (linear)"
+        },
+        {
+          "name": "--count2",
+          "kind": "option",
+          "help": "instances in direction 2",
+          "number": true
+        },
+        {
+          "name": "--spacing2",
+          "kind": "option",
+          "help": "mm in direction 2",
+          "number": true
+        },
+        {
+          "name": "--circular",
+          "kind": "flag",
+          "help": "circular pattern about --axis"
+        },
+        {
+          "name": "--flip",
+          "kind": "flag",
+          "help": "the other way along the axis"
+        },
+        {
+          "name": "--name",
+          "kind": "option",
+          "help": "feature name"
+        },
+        {
+          "name": "--var",
+          "kind": "option",
+          "help": "prefix of the new globals (default: the feature name)"
+        },
+        {
+          "name": "--modify",
+          "kind": "option",
+          "help": "an existing pattern to change (with --count / --spacing)"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{doc, pattern, kind, seeds, axis, count, spacing_mm | total_angle_deg, globals, instances, rebuild_errors, saved} | --modify: {pattern, before, after}"
+    },
+    "mirror_components": {
+      "summary": "Mirror components about a plane (the assembly's or PL_X@PART-1): new instances of the same files, placed as the mirror image.",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "components",
+          "kind": "text",
+          "required": true,
+          "help": "PART-1 or PART-1,PART-2 (* allowed)"
+        },
+        {
+          "name": "--plane",
+          "kind": "option",
+          "required": true,
+          "help": "mirror plane"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{doc, mirrored, plane, feature, instances, mate_errors, rebuild_errors, saved}"
+    },
+    "sweep": {
+      "summary": "Drive a global variable from --from to --to in --steps: per step rebuild and mate errors, interfering pairs (assembly) or size and mass (part), and the --a / --b distance. The value is put back unless --keep.",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "global",
+          "kind": "text",
+          "required": true,
+          "help": "global variable name"
+        },
+        {
+          "name": "--from",
+          "kind": "option",
+          "required": true,
+          "help": "first value",
+          "number": true
+        },
+        {
+          "name": "--to",
+          "kind": "option",
+          "required": true,
+          "help": "last value",
+          "number": true
+        },
+        {
+          "name": "--steps",
+          "kind": "option",
+          "help": "2 to 50 (default 5)",
+          "number": true
+        },
+        {
+          "name": "--a",
+          "kind": "option",
+          "help": "entity to measure from at each step"
+        },
+        {
+          "name": "--b",
+          "kind": "option",
+          "help": "entity to measure to"
+        },
+        {
+          "name": "--no-interference",
+          "kind": "flag",
+          "help": "skip the interference check (faster)"
+        },
+        {
+          "name": "--keep",
+          "kind": "flag",
+          "help": "leave the last value"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{doc, global, was, steps[{value, rebuild_errors, mate_errors, interference_mm3, pairs, distance_mm | size_mm, mass_kg}], worst, clear_at, steps_with_errors, kept, saved}"
+    },
+    "add_view": {
+      "summary": "Add a drawing view: projected (from --of), section (A-A through the middle of --of), detail (circle on --of, 2x scale) or model (*Isometric or --orientation). Placed at --at X,Y mm or in the first free place beside the parent.",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "kind",
+          "kind": "text",
+          "required": true,
+          "help": "projected, section, detail or model",
+          "choices": [
+            "projected",
+            "section",
+            "detail",
+            "model"
+          ]
+        },
+        {
+          "name": "--of",
+          "kind": "option",
+          "help": "parent view (default: the first view)"
+        },
+        {
+          "name": "--at",
+          "kind": "option",
+          "help": "X,Y on the sheet, mm"
+        },
+        {
+          "name": "--orientation",
+          "kind": "option",
+          "help": "model view: *Isometric, *Front, *Top ..."
+        },
+        {
+          "name": "--model",
+          "kind": "option",
+          "help": "model view: the part / assembly file"
+        },
+        {
+          "name": "--scale",
+          "kind": "option",
+          "help": "own scale, e.g. 2:1"
+        },
+        {
+          "name": "--radius",
+          "kind": "option",
+          "help": "detail circle radius on the sheet, mm",
+          "number": true
+        },
+        {
+          "name": "--center",
+          "kind": "option",
+          "help": "detail circle centre X,Y on the sheet, mm"
+        },
+        {
+          "name": "--label",
+          "kind": "option",
+          "help": "detail label"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{doc, view, kind, of, scale, center_mm, size_mm, on_sheet, views, saved}"
+    },
+    "dimension_view": {
+      "summary": "Import the model dimensions into one view (--view) or all, remove repeats, auto-arrange and move diameter / radius texts clear; dimensions per view before / after, dangling, off-sheet.",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "--view",
+          "kind": "option",
+          "help": "one view (default: all on the current sheet)"
+        },
+        {
+          "name": "--no-tidy",
+          "kind": "flag",
+          "help": "leave the positions as imported"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{doc, views[{view, before, after, dangling, off_sheet}], added, repeats_removed, dangling, off_sheet, saved}"
+    },
+    "hole": {
+      "summary": "Hole Wizard holes (ISO clearance / tapped / drilled) at points on a face of a part (mm; the first point picks the face); through all, or --depth driven by a new global (--var).",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "size",
+          "kind": "text",
+          "required": true,
+          "help": "M6, M8 ... (drill: the diameter)"
+        },
+        {
+          "name": "--at",
+          "kind": "option",
+          "required": true,
+          "help": "X,Y,Z[;X,Y,Z...] mm on one face"
+        },
+        {
+          "name": "--type",
+          "kind": "option",
+          "help": "default clearance",
+          "choices": [
+            "clearance",
+            "tap",
+            "drill"
+          ]
+        },
+        {
+          "name": "--depth",
+          "kind": "option",
+          "help": "mm (default through all)",
+          "number": true
+        },
+        {
+          "name": "--diameter",
+          "kind": "option",
+          "help": "mm, instead of the ISO table",
+          "number": true
+        },
+        {
+          "name": "--name",
+          "kind": "option",
+          "help": "feature name"
+        },
+        {
+          "name": "--var",
+          "kind": "option",
+          "help": "global for the depth"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{feature, type, size, diameter_mm, depth_mm, holes, points_mm, global, volume_removed_mm3, rebuild_errors, saved}"
+    },
+    "close_doc": {
+      "summary": "Close a document. One with unsaved changes is refused unless --discard (its changes are then lost: only when the user said so).",
+      "changes_model": false,
+      "args": [
+        {
+          "name": "--discard",
+          "kind": "flag",
+          "help": "close without saving the changes"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{closed, discarded_changes}"
+    },
+    "drawing_bom": {
+      "summary": "Insert a top-level BOM on a drawing view of an assembly (the first, or --view NAME) and check its quantities against the assembly; an existing BOM is checked, not doubled. --balloons adds balloons.",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "--view",
+          "kind": "option",
+          "help": "drawing view name"
+        },
+        {
+          "name": "--balloons",
+          "kind": "flag",
+          "help": "add balloons"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "full path of another open or closed document instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{doc, view, assembly, inserted, boms[{rows, matches_assembly, differs}], balloons, ok, saved}"
     }
   }
 }

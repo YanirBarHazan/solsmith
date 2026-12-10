@@ -3,7 +3,7 @@ connection and the skill's modules loaded, so each command costs milliseconds in
 Started by swpanel_taskpane.py; commands come from swx.py over 127.0.0.1 (token in the panel folder).
 
 Commands: contracts/worker_commands.json (ping, card, info, set, fillet, save, snapshot, run, asm_check,
-close, status, cancel). The
+gate, release_check, bom, close, the structured tools of swtools.py, status, cancel). The
 dispatch below accepts only those; status and cancel are answered at once by a reader thread, also while a command
 runs (swctl.py: stop, timeout, progress); tests/test_contracts.py keeps this file, swx.py, the MCP server and the tab's prompt in step with it.
 """
@@ -37,6 +37,7 @@ import swcad  # noqa: E402
 import scriptcheck  # noqa: E402
 import swctl  # noqa: E402
 import swauto  # noqa: E402
+import swtools  # noqa: E402
 from sw_common import T  # noqa: E402
 
 MM = 1000.0
@@ -422,15 +423,12 @@ class Worker:
             # 2019: an equation change inside a component is silently ignored unless its document is active
             # (asmtools.edit_component_equation); the top document is re-activated in the finally below
             self.sw.ActivateDoc3(target.GetTitle(), False, 0, 0)
-        hidden = not target.Visible     # a background agent's part (--doc): its equation manager ignores changes
-        user = c.active_title(self.sw) if hidden else None      # while hidden, so show it for the moment
-        if hidden:
-            target.Visible = True
         try:
-            return self._set(top, target, args)
+            # a background agent's document (--doc) is hidden and not active: its equation manager ignores changes
+            # (live 2026-12-09, 2025: PINS_N stayed 3) - show and activate it for the moment
+            with swtools.shown(self, target):
+                return self._set(top, target, args)
         finally:
-            if hidden:
-                c.hide_for_background(self.sw, target, user)
             if target is not top:
                 self.sw.ActivateDoc3(top.GetTitle(), False, 0, 0)
                 top.ForceRebuild3(False)
@@ -635,6 +633,97 @@ class Worker:
         swctl.step("Excel written", 2, 2)
         return res
 
+    # ---------- structured tools (swtools.py): one command per common operation ----------
+    def components(self, args):
+        return swtools.components(self, args)
+
+    def mass(self, args):
+        return swtools.mass(self, args)
+
+    def measure(self, args):
+        return swtools.measure(self, args)
+
+    def verify(self, args):
+        return swtools.verify(self, args)
+
+    def drawing_check(self, args):
+        return swtools.drawing_check(self, args)
+
+    def export(self, args):
+        return swtools.export(self, args)
+
+    def rebuild(self, args):
+        return swtools.rebuild(self, args)
+
+    def component_state(self, args):
+        return swtools.component_state(self, args)
+
+    def feature_state(self, args):
+        return swtools.feature_state(self, args)
+
+    def property(self, args):
+        return swtools.property(self, args)
+
+    def material(self, args):
+        return swtools.material(self, args)
+
+    def insert_component(self, args):
+        return swtools.insert_component(self, args)
+
+    def mate(self, args):
+        return swtools.mate(self, args)
+
+    def replace_component(self, args):
+        return swtools.replace_component(self, args)
+
+    def make_drawing(self, args):
+        return swtools.make_drawing(self, args)
+
+    def open(self, args):
+        return swtools.open_doc(self, args)
+
+    def close_doc(self, args):
+        return swtools.close_doc(self, args)
+
+    def save_as(self, args):
+        return swtools.save_as(self, args)
+
+    def configuration(self, args):
+        return swtools.configuration(self, args)
+
+    def component_config(self, args):
+        return swtools.component_config(self, args)
+
+    def sheet(self, args):
+        return swtools.sheet(self, args)
+
+    def drawing_bom(self, args):
+        return swtools.bom(self, args)
+
+    def chamfer(self, args):
+        return swtools.chamfer(self, args)
+
+    def undo(self, args):
+        return swtools.undo(self, args)
+
+    def pattern_components(self, args):
+        return swtools.pattern_components(self, args)
+
+    def mirror_components(self, args):
+        return swtools.mirror_components(self, args)
+
+    def sweep(self, args):
+        return swtools.sweep(self, args)
+
+    def add_view(self, args):
+        return swtools.add_view(self, args)
+
+    def dimension_view(self, args):
+        return swtools.dimension_view(self, args)
+
+    def hole(self, args):
+        return swtools.hole(self, args)
+
     # ---------- fillet ----------
     def link_new_global(self, doc, feat, var, value):
         """Drive the feature's first dimension by a new global variable (as the skill does for its own parts)."""
@@ -825,6 +914,21 @@ class Worker:
         return v if v > 0 else None
 
     # ---------- after a stop ----------
+    def tree_back(self):
+        """Turn the FeatureManager tree back on where a script left it off (PartBuilder and asmtools.place_many
+        switch it off for speed and on again only in save(): a script that edits the user's open model without
+        saving left the tree frozen - new features missing until the file was closed and reopened, reported
+        2026-12-09). -> titles fixed."""
+        fixed = []
+        for d in self.open_docs():
+            fm = d.FeatureManager
+            if fm is not None and not fm.EnableFeatureTree:
+                fm.EnableFeatureTree = True
+                fm.UpdateFeatureTree()
+                fixed.append(d.GetTitle())
+        self.tree_fixed = fixed
+        return fixed
+
     def open_docs(self):
         """Every open document (the GetFirstDocument / GetNext walk used across the library)."""
         out, d = [], self.sw.GetFirstDocument()
@@ -923,6 +1027,9 @@ def _read_line(conn):
 def _reply(conn, out):
     try:
         conn.sendall((json.dumps(out, ensure_ascii=False, default=str) + "\n").encode("utf-8"))
+        # FIN after the answer, before the socket is closed: closing it while the reader thread still waits in
+        # recv() on it could reset the connection on Windows and drop the answer (ConnectionResetError in swx)
+        conn.shutdown(socket.SHUT_WR)
     except OSError:         # the caller went away (stopped, timed out): nobody to answer
         pass
     finally:
@@ -985,7 +1092,13 @@ def execute(w, cmd, args):
         return True, {"rev": REV}, ""
     try:
         w.sw.CommandInProgress = True
-        return _execute(w, cmd, args)
+        out = _execute(w, cmd, args)
+        if cmd == "run" or contract.COMMANDS[cmd].get("changes_model"):
+            try:
+                getattr(w, "tree_back", lambda: None)()
+            except Exception:
+                pass                  # never fail a finished command over the tree
+        return out
     finally:
         try:
             w.sw.CommandInProgress = False

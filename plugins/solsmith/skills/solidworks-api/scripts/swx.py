@@ -12,10 +12,41 @@
     python swx.py release_check [--quick] [--props A,B] [--out DIR] [--lang he|en] [--doc PATH]   pre-release card
     python swx.py bom [--out FILE.xlsx] [--props A,B] [--lang he|en] [--doc PATH]   BOM of an assembly to Excel
     python swx.py close --under DIR   close the hidden, saved documents under DIR (a finished agent's parts)
+    python swx.py components [--full]                 components by file / configuration, how each is held
+    python swx.py mass                               mass, volume, centre of gravity; parts without material
+    python swx.py measure --a PART-1 --b PART-2      clearance / distance / angle between named entities
+    python swx.py verify [mass_kg=1.2 x=100 ...] [--tol 1]   rebuild errors, size, mass, loose sketches, expected values
+    python swx.py drawing_check                      dangling / off-sheet dimensions, BOM against the assembly
+    python swx.py export step|x_t|igs|stl|3mf|png|pdf|dxf|dwg [--out PATH] [--overwrite]
+    python swx.py rebuild                            force rebuild, time and errors
+    python swx.py component_state --set suppress|resolve|hide|show|fix|float --name "BOLT*"
+    python swx.py feature_state --set suppress|unsuppress|rename --name F [--to NEW]
+    python swx.py property [NAME=VALUE ...] [--config C]   list or set custom properties
+    python swx.py material "AISI 304" [--db DB]      apply a material, mass before / after
+    python swx.py insert_component FILE [--at X,Y,Z] [--config C] [--fix]
+    python swx.py mate --type coincident|concentric|parallel|perpendicular|tangent|distance|angle --a E1 --b E2 [--value V] [--var G]
+    python swx.py replace_component NEW_FILE --name PART-1 [--all] [--config C]
+    python swx.py make_drawing MODEL [--out BASE] [--paper A3] [--formats pdf,dxf] [--no-dims] [--no-bom] [--section]
+    python swx.py open FILE [--hidden]   open a document (active, or hidden)
+    python swx.py close_doc [--discard]   close the active (or --doc) document; refused with unsaved changes unless --discard
+    python swx.py save_as NEW_PATH [--copy] [--overwrite]   save under a new name, or a copy
+    python swx.py configuration [--activate C] [--add C]   list / show / add configurations
+    python swx.py component_config --name PART-1 --config C [--all]   the configuration a component uses
+    python swx.py sheet [--scale 1:5]   drawing sheets: size, scale, projection, views
+    python swx.py drawing_bom [--view V] [--balloons]   insert / check the BOM of an assembly drawing
+    python swx.py chamfer D [--edges selected|x|y|z] [--angle 45] [--name N] [--var V]   chamfer, distance driven by a new global
+    python swx.py undo [N]   undo the last N operations (only when the user chose it)
+    python swx.py pattern_components PART-1[,PART-2] --axis x|y|z|AXIS --count N --spacing MM [--circular] [--axis2 A --count2 N --spacing2 MM] [--var P] | --modify PAT --count N   component pattern, globals
+    python swx.py mirror_components PART-1[,PART-2] --plane PLANE   mirror components about a plane
+    python swx.py sweep GLOBAL --from A --to B [--steps 5] [--a E1 --b E2] [--keep]   interference / errors per value
+    python swx.py add_view projected|section|detail|model [--of VIEW] [--at X,Y] [--orientation *Isometric] [--scale 2:1]
+    python swx.py dimension_view [--view VIEW] [--no-tidy]   model dimensions into views, tidied
+    python swx.py hole M6 --at X,Y,Z[;X,Y,Z] [--type clearance|tap|drill] [--depth MM --var V]   Hole Wizard holes
     python swx.py status            what runs now, for how long, its last step (answers at once, also while busy)
     python swx.py cancel            stop the running script at its next step; the worker stays up
     python swx.py ping
---doc PATH works on that document without making it the active one (background agents).
+--doc PATH (every command but fillet, run, make_drawing) works on that document without making it the
+active one (background agents).
 A `run` is stopped by `cancel`, by its timeout (default 600 s) or when this client is stopped (Ctrl+C, a killed
 process): the worker notices the closed connection. Its result then says `stopped` and what the script left.
 The commands and their arguments: contracts/worker_commands.json (checked here before sending).
