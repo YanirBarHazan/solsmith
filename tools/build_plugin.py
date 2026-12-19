@@ -8,7 +8,11 @@ What it does:
   2. applies PLUGIN_EDITS to the copy's SKILL.md: inside the plugin nothing is installed without the user's yes
      (the Claude tab becomes an opt-in through /solsmith:setup), no sales line in the first reply, and the MCP
      tools are the way in when Claude's shell is not on the Windows PC (Cowork);
-  3. copies LICENSE and sets plugin.json "version" to skill/solidworks-api/VERSION.
+  3. directory rules (Anthropic Software Directory Policy 2F: no instructions pulled from outside at run time; the
+     security scan: no hidden way to change code on the user's PC): scripts/updater.py is replaced by
+     tools/plugin_overrides/scripts/updater.py (updates come from the plugin manager), and FUNCTION_STUBS turn off the
+     Pro bundle download in pro_license.py (Pro returns later as a remote service that sends data, not code);
+  4. copies LICENSE and sets plugin.json "version" to skill/solidworks-api/VERSION.
 Hand-written plugin files (README, PRIVACY, commands, .mcp.json, the rest of plugin.json) are never touched.
 Every edit must match the skill text exactly once - when the skill changes under it, the build fails loudly
 instead of shipping a half-edited SKILL.md.
@@ -56,6 +60,85 @@ PLUGIN_EDITS = [
     ),
 ]
 
+OVERRIDES = os.path.join(ROOT, "tools", "plugin_overrides")
+
+# (file inside the skill, function, new function): code that must not ship in the directory plugin. The whole
+# function is replaced, so the plugin holds no download path a reviewer or the security scan has to reason about.
+FUNCTION_STUBS = [
+    (
+        os.path.join("scripts", "pro_license.py"),
+        "sync_bundle",
+        '''def sync_bundle(cfg: dict, timeout: float = 20) -> str:
+    """Plugin build: Pro code and instructions are never downloaded to this PC (directory policy). The licence
+    check still works; Pro features come from the remote Pro service instead."""
+    return "not_in_plugin"
+''',
+    ),
+]
+
+
+# Until Pro is a remote service, a Pro buyer in the plugin is told before paying, and after, that Pro features run
+# in the regular install (install.ps1); the licence is shared (%APPDATA%\\claude-solidworks\\pro.json).
+REGULAR_INSTALL = "https://github.com/YanirBarHazan/solsmith#quick-start-5-minutes-no-code"
+TEXT_EDITS = [
+    (os.path.join("scripts", "pro_license.py"),
+     '''            have = "pro/PRO.md" if (PRO_DIR / "PRO.md").exists() else "bundle missing - run pro_license.py status online"
+            return f"PRO: active ({r.get('plan', 'pro')}, {r.get('state')}{note}). Read {have} before a Pro task."''',
+     '''            return (f"PRO: active ({r.get('plan', 'pro')}, {r.get('state')}{note}). The plugin does not include the Pro "
+                    f"features yet: when the user asks for one, tell them once to install the regular SolSmith version "
+                    f"({REGULAR_INSTALL}); their licence carries over. Do not do Pro tasks in the plugin.")'''),
+    (os.path.join("scripts", "pro_license.py"),
+     '''PRO_DIR = SKILL_DIR / "pro" ''',
+     f'''REGULAR_INSTALL = "{REGULAR_INSTALL}"
+PRO_DIR = SKILL_DIR / "pro" '''),
+    (os.path.join("scripts", "swpanel_taskpane.py"),
+     '''Pro נפתח במחשב הזה לבד - בלי מפתח ובלי הגדרות.",''',
+     '''Pro נפתח במחשב הזה לבד - בלי מפתח ובלי הגדרות. שים לב: יכולות ה-Pro עובדות כרגע רק בהתקנה הרגילה של SolSmith, לא בתוסף.",'''),
+    (os.path.join("scripts", "swpanel_taskpane.py"),
+     '''כל יכולות ה-Pro זמינות עכשיו.",''',
+     f'''כדי להשתמש ביכולות ה-Pro, התקן את הגרסה הרגילה של SolSmith (הרישיון עובר איתך): {REGULAR_INSTALL}",'''),
+    (os.path.join("scripts", "swpanel_taskpane.py"),
+     '''Pro turns on on this PC by itself - no key, no setup.",''',
+     '''Pro turns on on this PC by itself - no key, no setup. Note: Pro features run only in the regular SolSmith install for now, not in the plugin.",'''),
+    (os.path.join("scripts", "swpanel_taskpane.py"),
+     '''All Pro features are available now.",''',
+     f'''To use the Pro features, install the regular SolSmith version (your licence carries over): {REGULAR_INSTALL}",'''),
+]
+
+
+def _function_edit(path, name, new):
+    """(old, new) for _edit_file: from `def name(` up to the next top-level statement."""
+    with open(path, encoding="utf-8") as f:
+        text = f.read().replace("\r\n", "\n")
+    start = text.find(f"\ndef {name}(")
+    if start < 0 or text.count(f"\ndef {name}(") != 1:
+        raise SystemExit(f"build_plugin: function {name} not found once in {path}; update FUNCTION_STUBS")
+    start += 1
+    end = len(text)
+    for line_start in (i + 1 for i in range(start, len(text)) if text[i] == "\n"):
+        if line_start < len(text) and text[line_start] not in " \t\n#":
+            end = line_start
+            break
+    old = text[start:end].rstrip("\n") + "\n"
+    return old, new
+
+
+def _edit_file(path, edits, what):
+    with open(path, encoding="utf-8", newline="") as f:
+        text = f.read()
+    crlf = "\r\n" in text                    # a Windows checkout (core.autocrlf): edit in \n, write back as found
+    text = text.replace("\r\n", "\n")
+    for old, new in edits:
+        n = text.count(old)
+        if n != 1:
+            raise SystemExit(f"build_plugin: a plugin edit matches {what} {n} times (want 1); "
+                             f"update tools/build_plugin.py. Start of the text:\n{old[:120]}")
+        text = text.replace(old, new)
+    if crlf:
+        text = text.replace("\n", "\r\n")
+    with open(path, "w", encoding="utf-8", newline="") as f:
+        f.write(text)
+
 
 def _ignore(_dir, names):
     return [n for n in names if n in SKIP_DIRS or n.endswith(SKIP_SUFFIX)]
@@ -67,21 +150,18 @@ def build(dst_plugin):
         shutil.rmtree(skill_dst)
     shutil.copytree(SKILL_SRC, skill_dst, ignore=_ignore)
 
-    p = os.path.join(skill_dst, "SKILL.md")
-    with open(p, encoding="utf-8", newline="") as f:
-        text = f.read()
-    crlf = "\r\n" in text                    # a Windows checkout (core.autocrlf): edit in \n, write back as found
-    text = text.replace("\r\n", "\n")
-    for old, new in PLUGIN_EDITS:
-        n = text.count(old)
-        if n != 1:
-            raise SystemExit(f"build_plugin: a plugin edit matches the skill's SKILL.md {n} times (want 1); "
-                             f"update PLUGIN_EDITS in tools/build_plugin.py. Start of the text:\n{old[:120]}")
-        text = text.replace(old, new)
-    if crlf:
-        text = text.replace("\n", "\r\n")
-    with open(p, "w", encoding="utf-8", newline="") as f:
-        f.write(text)
+    _edit_file(os.path.join(skill_dst, "SKILL.md"), PLUGIN_EDITS, "the skill's SKILL.md")
+    for rel, name, new in FUNCTION_STUBS:
+        target = os.path.join(skill_dst, rel)
+        _edit_file(target, [_function_edit(target, name, new)], rel)
+    for rel, old, new in TEXT_EDITS:
+        _edit_file(os.path.join(skill_dst, rel), [(old, new)], rel)
+    for base, _dirs, files in os.walk(OVERRIDES):
+        for name in files:
+            if name.endswith(SKIP_SUFFIX):
+                continue
+            rel = os.path.relpath(os.path.join(base, name), OVERRIDES)
+            shutil.copyfile(os.path.join(base, name), os.path.join(skill_dst, rel))
 
     shutil.copyfile(os.path.join(ROOT, "LICENSE"), os.path.join(dst_plugin, "LICENSE"))
 

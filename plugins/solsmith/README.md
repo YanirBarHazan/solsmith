@@ -61,12 +61,12 @@ it changes the model in place. `/solsmith:review` gives a read-only report on an
 - **No telemetry.** The free plugin makes no network request at all.
 - **Optional Claude tab** (only after you say yes in `/solsmith:setup`): a chat tab in the SolidWorks Task Pane.
   It copies its files to `%USERPROFILE%\.solidworks-api\app`, adds a sign-in shortcut in your Startup folder, runs
-  Claude Code with permission to run Python without asking each time, and checks GitHub once a day for a newer
-  version (two public GET requests, nothing about you is sent). Remove it with `install_panel.py --remove`.
+  Claude Code with permission to run Python without asking each time. It never updates itself: new versions come
+  only through Claude's plugin manager. Remove it with `install_panel.py --remove`.
 - **Optional Pro subscription** (only if you buy and activate it): `scripts/pro_license.py` contacts the licence
   server `swpro.yanirbh3.workers.dev` with your licence key (or, for a purchase from the tab, the email you pay
-  with), a one-way hash of this PC's Windows id, the computer's name and the plugin version, and downloads the
-  Pro modules to the skill's `pro/` folder. No model, file or conversation content is sent.
+  with), a one-way hash of this PC's Windows id, the computer's name and the plugin version, to check the
+  subscription. The plugin never downloads code or instructions. No model, file or conversation content is sent.
 
 Privacy policy: [PRIVACY.md](PRIVACY.md). Source: every file is readable Python and Markdown in this folder.
 

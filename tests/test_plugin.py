@@ -84,3 +84,14 @@ def test_marketplace_lists_the_plugin():
     (entry,) = mk["plugins"]
     assert entry["name"] == "solsmith"
     assert os.path.isfile(os.path.join(ROOT, entry["source"], ".claude-plugin", "plugin.json"))
+
+
+def test_plugin_downloads_no_code():
+    """Directory policy: the plugin never pulls code or instructions at run time (no self-update, no Pro bundle)."""
+    scripts = os.path.join(build_plugin.SKILL_DST, "scripts")
+    with open(os.path.join(scripts, "updater.py"), encoding="utf-8") as f:
+        upd = f.read()
+    assert "urllib" not in upd and "subprocess" not in upd and "iex" not in upd
+    with open(os.path.join(scripts, "pro_license.py"), encoding="utf-8") as f:
+        lic = f.read()
+    assert '"/v1/bundle"' not in lic and 'return "not_in_plugin"' in lic

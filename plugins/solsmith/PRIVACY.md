@@ -1,6 +1,6 @@
 # SolSmith privacy policy
 
-Last updated: 8 December 2026. Contact: https://github.com/YanirBarHazan/solsmith/issues
+Last updated: 19 December 2026. Contact: https://github.com/YanirBarHazan/solsmith/issues
 
 **Short version: the free SolSmith plugin collects nothing and sends nothing.** Everything it does runs on your
 own PC, between the Claude app and SolidWorks.
@@ -19,9 +19,7 @@ plugin itself keeps no copy of your conversations and builds no profile of you.
 
 ## Optional parts that use the network
 
-- **Claude tab update check** (only if you install the tab): once a day the tab asks GitHub for the newest release
-  (two public GET requests). Nothing about you or your files is sent.
-- **Pro subscription** (only if you buy and activate it): to check the subscription and fetch the Pro modules,
+- **Pro subscription** (only if you buy and activate it): to check the subscription,
   the plugin sends the licence server (`swpro.yanirbh3.workers.dev`, run by the developer on Cloudflare) your
   licence key (or, for a purchase started from the tab, the email you pay with), a one-way hash of this PC's
   Windows id, the computer's name, and the plugin version. The payment provider receives what you enter at payment. The server keeps the key, the email, the PC hash and name, the plan and its dates for as long as
