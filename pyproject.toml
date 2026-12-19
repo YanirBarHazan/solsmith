@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "solsmith"
+dynamic = ["version"]
+description = "Drive SolidWorks from a terminal or an AI agent: parametric parts, assemblies and drawings, verified with numbers"
+readme = "cli/README.md"
+requires-python = ">=3.10"
+license = {file = "LICENSE"}
+authors = [{name = "Yanir Bar Hazan"}]
+dependencies = ["pywin32; sys_platform == 'win32'"]
+
+[project.urls]
+Homepage = "https://github.com/YanirBarHazan/solsmith"
+
+[project.scripts]
+solsmith = "solsmith_cli:main"
+
+[tool.setuptools]
+packages = ["solsmith_cli", "solsmith_cli.skill"]
+package-dir = {"solsmith_cli" = "cli/solsmith_cli", "solsmith_cli.skill" = "skill/solidworks-api"}
+
+[tool.setuptools.package-data]
+"solsmith_cli.skill" = ["VERSION", "*.md", "scripts/*.py", "mcp/*.py", "contracts/*.json", "templates/*", "swpanel/*", "swpanel/html/*", "references/*", "examples/*", "*.json"]
+
+[tool.setuptools.dynamic]
+version = {file = "skill/solidworks-api/VERSION"}
