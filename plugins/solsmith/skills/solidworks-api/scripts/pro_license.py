@@ -348,37 +348,9 @@ def bundle_problem(r: dict, pubkey: str | None = None) -> str | None:
 
 
 def sync_bundle(cfg: dict, timeout: float = 20) -> str:
-    """Pro code changes on this PC only with the user's OK. The first install (the user just bought Pro) and a repair
-    of a damaged copy are written at once -> 'updated'. A newer version is downloaded, verified and kept aside in
-    pro.pending -> 'pending'; the tab asks, and apply_pending() puts it in place. 'current' / an error otherwise."""
-    installed = (PRO_DIR / "PRO.md").exists() and not _bundle_damaged()
-    have = cfg.get("bundle_version") if installed else None
-    if installed and cfg.get("bundle_pending") and (PENDING_DIR / "PRO.md").exists():
-        have = cfg["bundle_pending"]                   # already waiting: nothing more to fetch unless it changed again
-    status, r = _post("/v1/bundle", {"key": cfg["key"], "device_id": device_id(cfg), "have": have},
-                      timeout=timeout)
-    if status != 200:
-        if status in (402, 403, 404):
-            remove_bundle()
-        return r.get("error") or f"http_{status}"
-    if r.get("current"):
-        return "pending" if have and have == cfg.get("bundle_pending") else "current"
-    why = bundle_problem(r)
-    if why:
-        return why                                     # keep what is installed; write nothing that was not signed
-    if installed:                                      # a newer version: set aside until the user says yes
-        _write_bundle(PENDING_DIR, r["files"])
-        cfg["bundle_pending"] = r["version"]
-        save(cfg)
-        return "pending"
-    tmp = PRO_DIR.with_name("pro.new")
-    _write_bundle(tmp, r["files"])
-    remove_bundle()
-    tmp.rename(PRO_DIR)
-    cfg["bundle_version"] = r["version"]
-    cfg.pop("bundle_pending", None)
-    save(cfg)
-    return "updated"
+    """Plugin build: Pro code and instructions are never downloaded to this PC (directory policy). The licence
+    check still works; Pro features come from the remote Pro service instead."""
+    return "not_in_plugin"
 
 
 def check(cfg: dict | None = None, timeout: float = 10) -> dict:
