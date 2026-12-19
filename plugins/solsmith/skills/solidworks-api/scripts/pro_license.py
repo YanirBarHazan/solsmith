@@ -40,6 +40,7 @@ SERVER = os.environ.get("SWPRO_URL", "https://swpro.yanirbh3.workers.dev").rstri
 PLANS_URL = "https://github.com/YanirBarHazan/solsmith/blob/main/PLANS.md"
 PAY_URL = f"{SERVER}/pay"            # the server redirects to the current payment page (Grow)
 SKILL_DIR = Path(__file__).resolve().parent.parent
+REGULAR_INSTALL = "https://github.com/YanirBarHazan/solsmith#quick-start-5-minutes-no-code"
 PRO_DIR = SKILL_DIR / "pro"          # Pro bundle, downloaded for an active subscription only
 # Cloudflare refuses the default "Python-urllib/x" agent (error 1010, live check): send our own
 try:
@@ -462,8 +463,9 @@ def banner(timeout: float = 3) -> str:
                     note = ", features not refreshed (offline)"
             if r.get("state") == "grace":
                 note += f"; PAYMENT MISSED - Pro stops on {str(r.get('grace_until'))[:10]}, renew: {PLANS_URL}"
-            have = "pro/PRO.md" if (PRO_DIR / "PRO.md").exists() else "bundle missing - run pro_license.py status online"
-            return f"PRO: active ({r.get('plan', 'pro')}, {r.get('state')}{note}). Read {have} before a Pro task."
+            return (f"PRO: active ({r.get('plan', 'pro')}, {r.get('state')}{note}). The plugin does not include the Pro "
+                    f"features yet: when the user asks for one, tell them once to install the regular SolSmith version "
+                    f"({REGULAR_INSTALL}); their licence carries over. Do not do Pro tasks in the plugin.")
         return f"PRO: not active ({r.get('state') or r.get('error')}). {PRO_PITCH}. Renew: {PAY_URL} Plans: {PLANS_URL}"
     except Exception as e:  # the banner must never break the start of a session
         return f"PRO: unknown ({type(e).__name__}). Plans: {PLANS_URL}"

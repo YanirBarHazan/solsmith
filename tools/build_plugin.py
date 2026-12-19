@@ -77,6 +77,35 @@ FUNCTION_STUBS = [
 ]
 
 
+# Until Pro is a remote service, a Pro buyer in the plugin is told before paying, and after, that Pro features run
+# in the regular install (install.ps1); the licence is shared (%APPDATA%\\claude-solidworks\\pro.json).
+REGULAR_INSTALL = "https://github.com/YanirBarHazan/solsmith#quick-start-5-minutes-no-code"
+TEXT_EDITS = [
+    (os.path.join("scripts", "pro_license.py"),
+     '''            have = "pro/PRO.md" if (PRO_DIR / "PRO.md").exists() else "bundle missing - run pro_license.py status online"
+            return f"PRO: active ({r.get('plan', 'pro')}, {r.get('state')}{note}). Read {have} before a Pro task."''',
+     '''            return (f"PRO: active ({r.get('plan', 'pro')}, {r.get('state')}{note}). The plugin does not include the Pro "
+                    f"features yet: when the user asks for one, tell them once to install the regular SolSmith version "
+                    f"({REGULAR_INSTALL}); their licence carries over. Do not do Pro tasks in the plugin.")'''),
+    (os.path.join("scripts", "pro_license.py"),
+     '''PRO_DIR = SKILL_DIR / "pro" ''',
+     f'''REGULAR_INSTALL = "{REGULAR_INSTALL}"
+PRO_DIR = SKILL_DIR / "pro" '''),
+    (os.path.join("scripts", "swpanel_taskpane.py"),
+     '''Pro נפתח במחשב הזה לבד - בלי מפתח ובלי הגדרות.",''',
+     '''Pro נפתח במחשב הזה לבד - בלי מפתח ובלי הגדרות. שים לב: יכולות ה-Pro עובדות כרגע רק בהתקנה הרגילה של SolSmith, לא בתוסף.",'''),
+    (os.path.join("scripts", "swpanel_taskpane.py"),
+     '''כל יכולות ה-Pro זמינות עכשיו.",''',
+     f'''כדי להשתמש ביכולות ה-Pro, התקן את הגרסה הרגילה של SolSmith (הרישיון עובר איתך): {REGULAR_INSTALL}",'''),
+    (os.path.join("scripts", "swpanel_taskpane.py"),
+     '''Pro turns on on this PC by itself - no key, no setup.",''',
+     '''Pro turns on on this PC by itself - no key, no setup. Note: Pro features run only in the regular SolSmith install for now, not in the plugin.",'''),
+    (os.path.join("scripts", "swpanel_taskpane.py"),
+     '''All Pro features are available now.",''',
+     f'''To use the Pro features, install the regular SolSmith version (your licence carries over): {REGULAR_INSTALL}",'''),
+]
+
+
 def _function_edit(path, name, new):
     """(old, new) for _edit_file: from `def name(` up to the next top-level statement."""
     with open(path, encoding="utf-8") as f:
@@ -125,6 +154,8 @@ def build(dst_plugin):
     for rel, name, new in FUNCTION_STUBS:
         target = os.path.join(skill_dst, rel)
         _edit_file(target, [_function_edit(target, name, new)], rel)
+    for rel, old, new in TEXT_EDITS:
+        _edit_file(os.path.join(skill_dst, rel), [(old, new)], rel)
     for base, _dirs, files in os.walk(OVERRIDES):
         for name in files:
             if name.endswith(SKIP_SUFFIX):
