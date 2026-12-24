@@ -80,6 +80,16 @@
          padding: 7px 9px; border-radius: 10px; border: 1px solid #2c313b; background: #1a1d24; color: #e8ebf0;
          cursor: pointer; font-size: 12px; }
   .stc:hover { border-color: #4d7cff; }
+  #show { display: none; margin: 0 0 9px 0; padding: 9px 11px 11px; border: 1px solid #4d7cff; border-radius: 10px; background: #1a1d24; }
+  #show .oh { font-size: 12px; font-weight: 600; color: #e8ebf0; margin: 3px 0 5px; }
+  #show .od { font-size: 11px; line-height: 1.4; color: #a1a9b6; margin: 5px 0 9px; }
+  .opt { display: inline-block; margin: 0 0 0 6px; padding: 5px 11px; border-radius: 8px; border: 1px solid #2c313b;
+         background: #12151b; color: #e8ebf0; font-size: 12px; cursor: pointer; }
+  .opt:hover { border-color: #4d7cff; }
+  .opt.on { border-color: #4d7cff; background: #22356b; }
+  body.ltr .opt { margin: 0 6px 0 0; }
+  #show .ok, #show .lk { padding: 6px 13px; border-radius: 8px; font-size: 12px; cursor: pointer; }
+  #show .lk { background: transparent; color: #a1a9b6; border: 1px solid #2c313b; margin: 0 6px; }
   .stc b { display: block; font-size: 12.5px; font-weight: 600; margin-bottom: 2px; }
   .stc span { color: #a1a9b6; font-size: 11px; line-height: 1.35; }
   .stc .protag, .protag { display: inline-block; font-size: 10px; font-weight: 700; color: #1a1400; background: #f0b429;
@@ -315,7 +325,14 @@
                      ['שרטוט ייצור', 'מבטים, מידות ורשימת חלקים', 'הכן שרטוט ייצור לחלק הפתוח: מבטים, מידות ורשימת חלקים', 0],
                      ['פריסת פח', 'פריסה, קובץ חיתוך ועלות', 'פרוס את חלק הפח, הכן קובץ חיתוך והערכת עלות', 1],
                      ['מבט מפוצץ', 'פירוק מסודר לפי הקשרים, ושרטוט', 'הכן מבט מפוצץ להרכבה הפתוחה: כל חלק יוצא בדרך האמיתית שלו בלי חפיפות, הראה לי תמונה, ואם צריך גם שרטוט עם רשימת חלקים ובלונים', 1],
-                     ['דף תלת־ממד לשיתוף', 'לקוח או מנהל מסובב ומפרק', 'הכן מההרכבה הפתוחה דף תלת־ממד אינטראקטיבי לשיתוף, עם פיצוץ, חתך ורשימת חלקים', 1]],
+                     ['סרטון או דף הרכבה', 'לצוות, למנהל או ללקוח', '', 1, 'openShow()']],
+          show: { fmt: 'מה להכין', who: 'למי זה מיועד', go: 'כתוב את הבקשה', cancel: 'סגור',
+                  f: { video: ['סרטון', 'סרטון', 'קובץ MP4, אפשר גם לאורך לטלפון'],
+                       html: ['דף אינטראקטיבי', 'דף אינטראקטיבי', 'קובץ אחד שנפתח בדפדפן, גם בלי רשת'] },
+                  a: { team: ['צוות', 'לצוות ההרכבה', 'שלבי הרכבה לפי הסדר, חלקים, כמויות והערות', 'עם שלבי הרכבה לפי הסדר, חלקים וכמויות בכל שלב, והערות עבודה'],
+                       manager: ['מנהל', 'למנהל', 'תמונת מצב: מכלולים, משקל, מידות ונקודות לתשומת לב', 'עם תמונת מצב קצרה: מכלולים, משקל, מידות ונקודות לתשומת לב'],
+                       customer: ['לקוחות', 'ללקוחות', 'הצגת המוצר, בלי שמות חלקים, חומרים ומשקלים', 'שמציג את המוצר בלי מידע פנימי. שאל אותי קודם מה הכותרת ואילו יתרונות להדגיש'] },
+                  p: 'הכן מההרכבה הפתוחה {f} {a}, {t}.' },
           chips: [['בדיקת ייצור', 'בדוק את החלק לייצור: באיזו שיטה הכי נכון לייצר אותו ומה כדאי לשנות'],
                   ['ייעול ועלות', 'איך להוזיל או לפשט את החלק / ההרכבה בלי לפגוע בתפקוד?'],
                   ['הסבר מודל', 'הסבר לי את המודל: מה מניע מה ואיך משנים אותו']] },
@@ -343,7 +360,14 @@
                      ['Production drawing', 'Views, dimensions, parts list', 'Make a production drawing of the open part: views, dimensions and a parts list', 0],
                      ['Sheet metal flat', 'Flat pattern, cut file, cost', 'Flatten this sheet metal part, make a cut file and a cost estimate', 1],
                      ['Exploded view', 'Clean take-apart from the mates, drawing', 'Make an exploded view of the open assembly: every part leaves along its real way out with no overlap, show me a picture, and a drawing with a parts list and balloons if needed', 1],
-                     ['3D page to share', 'A client or manager rotates and explodes it', 'Make an interactive 3D page of the open assembly to share, with explode, section and a parts list', 1]],
+                     ['Video or page', 'The assembly, for team, manager, clients', '', 1, 'openShow()']],
+          show: { fmt: 'What to make', who: 'Who it is for', go: 'Write the request', cancel: 'Close',
+                  f: { video: ['Video', 'a video', 'An MP4 file, also upright for a phone'],
+                       html: ['Interactive page', 'an interactive page', 'One file that opens in a browser, also offline'] },
+                  a: { team: ['Team', 'for the assembly team', 'Build steps in order, parts, quantities and notes', 'with build steps in order, the parts and quantities of each step, and work notes'],
+                       manager: ['Manager', 'for a manager', 'The state of it: groups, mass, size and points to note', 'with a short overview: groups, mass, size and points to note'],
+                       customer: ['Customers', 'for customers', 'Shows the product, with no part names, materials or masses', 'that shows the product with no internal information. Ask me first for the title and the benefits to stress'] },
+                  p: 'Make {f} of the open assembly {a}, {t}.' },
           chips: [['Manufacturing check', 'Check this part for manufacturing: which method suits it best and what should change'],
                   ['Cost & simplify', 'How can this part / assembly be made cheaper or simpler without hurting its function?'],
                   ['Explain model', 'Explain this model: what drives what and how to change it']] }
@@ -377,11 +401,12 @@
     for (i = 0; i < t.trust.length; i++) { c += '<div class="tl">' + esc(t.trust[i]) + '</div>'; }
     byId('trl').innerHTML = c; c = '';
     for (i = 0; i < t.starters.length; i++) {
-      c += '<button class="stc' + (i % 2 ? ' even' : '') + '" onclick="ask(L[cur].starters[' + i + '][2])"><b>' + esc(t.starters[i][0]) +
+      c += '<button class="stc' + (i % 2 ? ' even' : '') + '" onclick="' + (t.starters[i][4] || 'ask(L[cur].starters[' + i + '][2])') + '"><b>' + esc(t.starters[i][0]) +
            (t.starters[i][3] ? '<span class="protag">' + t.pro + '</span>' : '') + '</b><span>' + esc(t.starters[i][1]) +
            '</span></button>';
     }
     byId('starters').innerHTML = c; c = '';
+    drawShow();
     for (i = 0; i < t.chips.length; i++) {
       c += '<span class="chip" onclick="ask(L[cur].chips[' + i + '][1])">' + t.chips[i][0] + '</span>';
     }
@@ -389,6 +414,33 @@
     byId('fl_he').className = 'flag' + (l == 'he' ? ' on' : '');
     byId('fl_en').className = 'flag' + (l == 'en' ? ' on' : '');
     if (slide >= 0) { showSlide(slide); }
+  }
+
+  // assembly video / page: two separate choices (format, audience), then the request is written for the user to send
+  var showOn = false, showF = 'video', showA = 'team';
+  function openShow() { showOn = !showOn; drawShow(); if (showOn) { byId('show').scrollIntoView(false); } }
+  function pickShow(k, v) { if (k == 'f') { showF = v; } else { showA = v; } drawShow(); }
+  function writeShow() {
+    var w = L[cur].show;
+    showOn = false; drawShow();
+    ask(w.p.replace('{f}', w.f[showF][1]).replace('{a}', w.a[showA][1]).replace('{t}', w.a[showA][3]));
+  }
+  function showRow(k, set, on) {
+    var c = '', v;
+    for (v in set) {
+      if (set.hasOwnProperty(v)) {
+        c += '<button class="opt' + (v == on ? ' on' : '') + '" aria-pressed="' + (v == on) + '" onclick="pickShow(\'' + k + '\',\'' + v + '\')">' +
+             esc(set[v][0]) + '</button>';
+      }
+    }
+    return c + '<div class="od">' + esc(set[on][2]) + '</div>';
+  }
+  function drawShow() {
+    var w = L[cur].show, b = byId('show');
+    b.style.display = showOn ? 'block' : 'none';
+    b.innerHTML = !showOn ? '' : '<div class="oh">' + esc(w.fmt) + '</div>' + showRow('f', w.f, showF) +
+      '<div class="oh">' + esc(w.who) + '</div>' + showRow('a', w.a, showA) +
+      '<button class="ok" onclick="writeShow()">' + esc(w.go) + '</button><button class="lk" onclick="openShow()">' + esc(w.cancel) + '</button>';
   }
 
   // the short tour: four slides that turn by themselves, once. Seen (played to the end or closed) -> act('intro_seen').
@@ -496,6 +548,7 @@
     <a id="trmore" onclick="act('privacy')">פרטים מלאים</a>
   </div>
   <div id="starters"></div>
+  <div id="show"></div>
   <div class="contact">
     <div class="ch" id="coh">סולסמית' מותאם לחברה שלכם</div>
     <div class="ct" id="cot">כללי הסדנה שלכם, תבניות, שרטוטים ורשימות חלקים בפורמט שלכם. נשמח לבנות.</div>
