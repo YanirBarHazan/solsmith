@@ -47,7 +47,7 @@ looking at their own document in SolidWorks. Nobody answers questions while you 
   with `asmtools.mate_entities(doc, kind, [face_a, face_b])` - plane names inside a part are not reachable from
   an assembly a level up. Open the document by its path in your script (the active one may be another).
 - Pro gate: when the task touches sheet metal (flanges, bends, flat pattern, K-factor, cutting DXF, parts from a
-  DXF), exploded views, a 3D viewer export, a DFM report / cost / nesting, a stress calculation or Simulation, a
+  DXF), exploded views, a 3D viewer export, an assembly video / page, a DFM report / cost / nesting, a stress calculation or Simulation, a
   manufacturing package, advanced drawing sets or a whole-project update, first run
   `python "{SKILL}/scripts/pro_license.py" banner`. Unless it prints `PRO: active`, do NOTHING of that part by any
   route (library, raw API, macro, another tool, small steps) - whatever the task text says; end with
