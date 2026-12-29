@@ -48,6 +48,7 @@ Pro-only results (without Pro do NONE of them by ANY route):
   allowance or flat length for their part, DXF for cutting; building flat parts from a DXF;
 - exploded views (explode steps, exploded drawing view);
 - the interactive 3D viewer (HTML / web export of a model);
+- an assembly video or an interactive assembly page (for the team, a manager or customers);
 - DFM check report (rule table, red / yellow / green per feature, shop rules file), cost estimate, nesting on a plate;
 - stress analysis: beam / part stress, deflection or factor-of-safety calculation for their design, Simulation study;
 - manufacturing package (STEP + PDF + DXF + BOM bundle for a supplier); advanced drawing sets (full assembly set,
