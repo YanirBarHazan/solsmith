@@ -159,7 +159,15 @@ the warnings before answering a complaint; a warning that repeats is a fix to th
   and assembly coordinates, features, equations, size), `set NAME=VALUE [--selected]` (in place), `fillet`, `save`,
   `run script.py [--timeout S]`, `asm_check [--interference] [--motion ...] [--travel PART:AXIS:MIN:MAX]` (assembly health; --motion proves a mechanism turns, --travel that a moving part stops at its ends and clears over its whole range), `release_check`
   (pre-release card), `bom` (BOM to Excel) - ~0.2 s each
-  instead of a 2 s start-up per script (`references/panel.md`).
+  instead of a 2 s start-up per script. Structured tools (`swtools.py`), one call each instead of a script:
+  `components`, `mass`, `measure`, `verify`, `drawing_check`, `export`, `rebuild`, `component_state`,
+  `feature_state`, `property`, `material`, `insert_component`, `mate`, `replace_component`, `make_drawing`,
+  `open`, `close_doc`, `save_as`, `configuration`, `component_config`, `sheet`, `drawing_bom`, `chamfer`, `undo`,
+  `pattern_components`, `mirror_components`, `sweep`, `add_view`, `dimension_view`, `hole`, `move`, `table`
+  (fill a drawing table from pasted rows), `display_state`; `run - --name NAME <<'PY'` runs code inline, `help MODULE` gives
+  signatures; answers are cut at 4000 characters with the rest in logs/
+  (`python swx.py` lists their arguments; checked live by `live_tools_test.py` on a copy of an assembly)
+  (`references/panel.md`).
   `status` / `cancel` answer at once while a script runs: `cancel` (also the tab's Stop, a timeout - 600 s by
   default - or a killed `swx` call) stops the script at its next step and keeps the worker (`swctl.py`); call
   `step("text", i, n)` between the steps of a long script for progress (PartBuilder and asmtools already do).

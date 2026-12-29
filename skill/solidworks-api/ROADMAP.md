@@ -9,6 +9,15 @@ the script check before a run and explained failures (`scriptcheck.py`), the use
 2026-12-07: `asm_check` (rows 1, 4, 5: read-only, over the live-tested asmtools checks) - live check pending
 (`scripts/live_worker_test.py` with an assembly open).
 Each tool ships only after a live run on 2019 and 2025 with its numbers checked. **A** = first batch.
+2026-12-09: 15 tools in `swtools.py`, live 28 / 28 on SolidWorks 2025 (`scripts/live_tools_test.py`, a copy of a
+3-part assembly): rows 1 `components`, 2 `insert_component`, 3 `mate`, 6 + 14 `measure`, 7 `replace_component`,
+8 `component_state`, 12 `mass`, 15 `make_drawing`, 16 `drawing_check`, 17 + 25 `export`, 18 via `property`,
+24 `verify`, 26 `feature_state`, 27 `property`, 28 `material`, 32 `rebuild` (4 and 5 = `asm_check`).
+Batch 2 the same day, live 42 / 42 with batch 1: 9 `component_config`, 21 `bom`, 23 `sheet` (scale), 29 `chamfer`,
+31 `configuration`, 33 `open` / `close`, 34 `save_as`, 35 `undo`. Batch 3 the same day, live with the rest: 10
+`pattern_components` (linear, 2 directions, circular; globals; --modify), 11 `mirror_components`, 13 `sweep`,
+19 `add_view` (projected / section / detail / model), 20 `dimension_view`, 30 `hole`. Row 22 (revision table)
+is Pro (PLANS.md, advanced drawings): `pro/drawings/revision.py`. Not yet: the 2019 run of all of them.
 
 | # | Tool | What it does | Answers with |
 |---|---|---|---|

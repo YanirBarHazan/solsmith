@@ -23,7 +23,7 @@ def test_contract_shape():
     for name, spec in contract.COMMANDS.items():
         assert spec["summary"] and isinstance(spec["changes_model"], bool), name
         for a in spec["args"]:
-            assert a["kind"] in ("flag", "option", "number", "path", "list"), (name, a)
+            assert a["kind"] in ("flag", "option", "number", "path", "list", "text"), (name, a)
 
 
 def test_worker_has_a_method_for_every_command_and_dispatches_only_through_the_contract():
@@ -60,7 +60,39 @@ def test_panel_prompt_lists_every_user_command():
     ("set", ["A=1", "B=2.5", "--selected"]), ("fillet", ["2", "--edges", "x", "--name", "F1", "--var", "F1_R"]),
     ("card", []), ("card", ["--full"]), ("info", ["--full"]), ("save", []), ("run", ["x.py"]), ("ping", []),
     ("run", ["x.py", "--timeout", "120"]), ("run", ["--background", "x.py"]), ("status", []), ("cancel", []),
-    ("close", ["--under", "C:/w/agents/base"]), ("close", ["--doc", "C:/w/a.sldprt"])])
+    ("close", ["--under", "C:/w/agents/base"]), ("close", ["--doc", "C:/w/a.sldprt"]),
+    ("components", ["--full"]), ("mass", []), ("measure", ["--a", "A-1", "--b", "PL_X@B-1"]),
+    ("measure", ["--a", "A-1", "--bbox"]), ("measure", ["--a", "A-1", "--b", "B-1", "--interference"]),
+    ("move", ["CABLE-2", "--by", "0,0,-25"]), ("move", ["CABLE-2", "--mirror-of", "CABLE-1", "--plane", "x", "--at", "-5"]),
+    ("move", ["C-1", "--rotate", "z:90@0,0,0", "--like", "C-2", "--float"]),
+    ("mate", ["--type", "concentric", "--a", "selected", "--b", "AX_C@P-2"]),
+    ("table", []), ("table", ["--show"]), ("table", ["--table", "2", "--rows", "r.txt", "--start", "1"]),
+    ("table", ["--selected", "0,1=M10 NUT", "3,0=91000100810", "--row-height", "6"]),
+    ("table", ["--new", "top-right", "--cols", "2", "--rows", "r.txt"]),
+    ("display_state", []), ("display_state", ["--add", "Screen", "--show", "Screen*,Axis*", "--others", "transparent"]),
+    ("display_state", ["--component", "SUB-1", "--use", "Display State-2"]),
+    ("verify", ["mass_kg=1.2", "x=100", "--tol", "2"]), ("verify", []), ("drawing_check", ["--doc", "x.slddrw"]),
+    ("export", ["step", "--out", "a.step", "--overwrite"]), ("rebuild", []),
+    ("component_state", ["--set", "hide", "--name", "BOLT*"]), ("feature_state", ["--set", "rename", "--name", "A",
+                                                                                   "--to", "B"]),
+    ("property", []), ("property", ["Part Number=P-100", "Description=Base plate"]), ("material", ["AISI 304"]),
+    ("insert_component", ["p.sldprt", "--at", "0,10,0", "--fix"]),
+    ("mate", ["--type", "distance", "--a", "PL_A@P-1", "--b", "Front Plane", "--value", "5", "--var", "GAP"]),
+    ("replace_component", ["new.sldprt", "--name", "P-1", "--all"]),
+    ("make_drawing", ["m.sldasm", "--paper", "A2", "--formats", "pdf,dxf", "--no-bom"]),
+    ("open", ["a.sldprt", "--hidden"]), ("close_doc", ["--discard"]), ("save_as", ["b.sldprt", "--copy"]),
+    ("configuration", ["--add", "LONG"]), ("component_config", ["--name", "P-1", "--config", "LONG", "--all"]),
+    ("sheet", ["--scale", "1:5"]), ("drawing_bom", ["--balloons"]), ("chamfer", ["1", "--edges", "z", "--angle", "30"]),
+    ("undo", []), ("undo", ["3"]),
+    ("pattern_components", ["P-1,Q-1", "--axis", "x", "--count", "4", "--spacing", "50", "--var", "ROW"]),
+    ("pattern_components", ["P-1", "--axis", "AX_C@HUB-1", "--count", "6", "--circular"]),
+    ("pattern_components", ["--modify", "PAT1", "--count", "5"]),
+    ("mirror_components", ["P-*", "--plane", "Right Plane"]),
+    ("sweep", ["GAP", "--from", "0", "--to", "10", "--steps", "6", "--a", "A-1", "--b", "B-1", "--keep"]),
+    ("add_view", ["detail", "--of", "Drawing View1", "--radius", "10"]), ("add_view", ["model", "--at", "300,200"]),
+    ("dimension_view", ["--view", "Drawing View1"]), ("dimension_view", []),
+    ("hole", ["M6", "--at", "10,0,5;30,0,5", "--type", "tap"]),
+    ("hole", ["M8", "--at", "0,0,0", "--depth", "12", "--var", "H_D"])])
 def test_contract_accepts(cmd, args):
     contract.check(cmd, args)
 
@@ -68,7 +100,18 @@ def test_contract_accepts(cmd, args):
 @pytest.mark.parametrize("cmd,args", [
     ("active", []), ("__init__", []), ("set", []), ("set", ["A"]), ("fillet", ["x"]), ("fillet", []),
     ("fillet", ["2", "--edges", "q"]), ("fillet", ["2", "--name"]), ("save", ["x"]), ("card", ["--bogus"]),
-    ("run", []), ("run", ["x.py", "--timeout", "soon"]), ("run", ["x.py", "--timeout"]), ("cancel", ["now"])])
+    ("run", []), ("run", ["x.py", "--timeout", "soon"]), ("run", ["x.py", "--timeout"]), ("cancel", ["now"]),
+    ("measure", ["--b", "A-1"]), ("move", []), ("move", ["P-1", "--plane", "q"]), ("table", ["notacell"]),
+    ("display_state", ["--others", "fade"]), ("component_state", ["--set", "delete", "--name", "A"]),
+    ("component_state", ["--name", "A"]), ("feature_state", ["--set", "delete", "--name", "F"]), ("export", []),
+    ("material", []), ("mate", ["--type", "glue", "--a", "A", "--b", "B"]), ("mate", ["--a", "A", "--b", "B"]),
+    ("verify", ["mass"]), ("verify", ["--tol", "x"]), ("insert_component", []), ("make_drawing", []),
+    ("replace_component", ["new.sldprt"]), ("components", ["x"]), ("open", []), ("close", ["x"]),
+    ("save_as", []), ("component_config", ["--name", "P-1"]), ("chamfer", []), ("chamfer", ["1", "--edges", "w"]),
+    ("undo", ["many"]), ("pattern_components", ["P-1", "--count", "x"]), ("mirror_components", ["P-1"]),
+    ("mirror_components", ["--plane", "Right Plane"]), ("sweep", ["GAP", "--from", "0"]),
+    ("sweep", ["GAP", "--from", "a", "--to", "2"]), ("add_view", []), ("add_view", ["exploded"]),
+    ("dimension_view", ["x"]), ("revision", ["x"]), ("hole", ["M6"]), ("hole", ["M6", "--at", "0,0,0", "--type", "bore"])])
 def test_contract_rejects(cmd, args):
     with pytest.raises(contract.ContractError):
         contract.check(cmd, args)

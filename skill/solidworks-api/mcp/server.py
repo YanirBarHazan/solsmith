@@ -34,9 +34,19 @@ TOOL_FOR = {"ping": "solidworks_status", "card": "model_card", "info": "model_in
             "fillet": "add_fillet", "save": "save_document", "run": "run_script",
             "snapshot": "model_snapshot", "status": "worker_status", "cancel": "cancel_script",
             "asm_check": "assembly_check", "release_check": "release_check", "bom": "export_bom",
-            "close": "close_background_documents", "gate": "acceptance_gate",
-            "comp": "component_info", "mate": "add_mate", "move": "move_component", "measure": "measure",
-            "unmate": "delete_mate"}
+            "close": "close_background_documents", "gate": "acceptance_gate", "components": "list_components", "mass": "mass_properties",
+            "measure": "measure", "verify": "verify_model", "drawing_check": "drawing_check", "export": "export_file",
+            "rebuild": "rebuild", "component_state": "component_state", "feature_state": "feature_state",
+            "property": "custom_properties", "material": "set_material", "insert_component": "insert_component",
+            "mate": "add_mate", "replace_component": "replace_component", "make_drawing": "make_drawing",
+            "open": "open_document", "close_doc": "close_document", "save_as": "save_document_as",
+            "configuration": "configurations", "component_config": "component_configuration", "sheet": "drawing_sheets",
+            "drawing_bom": "drawing_bom", "chamfer": "add_chamfer", "undo": "undo",
+            "pattern_components": "pattern_components", "mirror_components": "mirror_components",
+            "sweep": "sweep_global", "add_view": "add_drawing_view", "dimension_view": "dimension_drawing_view",
+            "hole": "add_hole", "move": "move_component", "table": "drawing_table",
+            "display_state": "display_states",
+            "comp": "component_info", "unmate": "delete_mate"}
 
 INSTRUCTIONS = """You drive the user's running SolidWorks as a senior mechanical engineer would.
 Before any design work call engineering_guide("index") once and follow it. The rules that matter most:
@@ -200,8 +210,14 @@ def component_info(component: str, full: bool = False, doc: str | None = None) -
 
 @server.tool(name="add_mate", annotations=CHANGE, description=contract.COMMANDS["mate"]["summary"])
 def add_mate(kind: str, ref_a: str, ref_b: str, dist_mm: float | None = None, align: str | None = None,
-             flip: bool = False, min_mm: float | None = None, max_mm: float | None = None,
+             flip: bool = False, min_mm: float | None = None, max_mm: float | None = None, by_name: bool = False,
+             value: float | None = None, var: str | None = None, name: str | None = None,
              doc: str | None = None) -> str:
+    if by_name:                 # ref_a / ref_b are entity names (PL_BASE@PART-1, Front Plane) or "selected"
+        v = value if value is not None else dist_mm
+        return _call("mate", ["--type", kind, "--a", ref_a, "--b", ref_b]
+                     + _opts((("--value", v), ("--align", align), ("--flip", flip), ("--var", var), ("--name", name)))
+                     + _d(doc))
     return _call("mate", [kind, ref_a, ref_b] + (["--dist", str(dist_mm)] if dist_mm is not None else [])
                  + (["--align", align] if align else []) + (["--flip"] if flip else [])
                  + (["--min", str(min_mm), "--max", str(max_mm)] if min_mm is not None and max_mm is not None else [])
@@ -210,13 +226,20 @@ def add_mate(kind: str, ref_a: str, ref_b: str, dist_mm: float | None = None, al
 
 @server.tool(name="move_component", annotations=CHANGE, description=contract.COMMANDS["move"]["summary"])
 def move_component(component: str, to: str | None = None, by: str | None = None, rot: str | None = None,
+                   rotate: str | None = None, like: str | None = None, mirror_of: str | None = None,
+                   plane: Literal["x", "y", "z"] | None = None, at_mm: float | None = None, float_fixed: bool = False,
                    doc: str | None = None) -> str:
-    return _call("move", [component] + (["--to", to] if to else []) + (["--by", by] if by else [])
-                 + (["--rot", rot] if rot else []) + (["--doc", doc] if doc else []))
+    return _call("move", [component] + _opts((("--to", to), ("--by", by), ("--rot", rot), ("--rotate", rotate),
+                                              ("--like", like), ("--mirror-of", mirror_of), ("--plane", plane),
+                                              ("--at", at_mm), ("--float", float_fixed))) + _d(doc))
 
 
 @server.tool(name="measure", annotations=READ, description=contract.COMMANDS["measure"]["summary"])
-def measure(ref_a: str, ref_b: str, doc: str | None = None) -> str:
+def measure(ref_a: str, ref_b: str | None = None, by_name: bool = False, bbox: bool = False,
+            interference: bool = False, doc: str | None = None) -> str:
+    if by_name or bbox or interference or not ref_b:     # entity names instead of COMP@x,y,z references
+        return _call("measure", ["--a", ref_a] + _opts((("--b", ref_b), ("--bbox", bbox),
+                                                        ("--interference", interference))) + _d(doc))
     return _call("measure", [ref_a, ref_b] + (["--doc", doc] if doc else []))
 
 
@@ -265,6 +288,232 @@ def close_background_documents(under: str | None = None, doc: str | None = None)
     if not under and not doc:
         raise ToolError("give under (a folder) or doc (a file path)")
     return _call("close", (["--under", under] if under else []) + (["--doc", doc] if doc else []))
+
+
+def _d(doc):
+    return ["--doc", doc] if doc else []
+
+
+def _desc(cmd):
+    return contract.COMMANDS[cmd]["summary"]
+
+
+@server.tool(name="list_components", annotations=READ, description=_desc("components"))
+def list_components(full: bool = False, doc: str | None = None) -> str:
+    return _call("components", (["--full"] if full else []) + _d(doc))
+
+
+@server.tool(name="mass_properties", annotations=READ, description=_desc("mass"))
+def mass_properties(doc: str | None = None) -> str:
+    return _call("mass", _d(doc))
+
+
+@server.tool(name="verify_model", annotations=READ, description=_desc("verify"))
+def verify_model(expect: dict[str, float] | None = None, tol_percent: float = 1.0, doc: str | None = None) -> str:
+    return _call("verify", [f"{k}={v}" for k, v in (expect or {}).items()] + ["--tol", str(tol_percent)] + _d(doc))
+
+
+@server.tool(name="drawing_check", annotations=READ, description=_desc("drawing_check"))
+def drawing_check(doc: str | None = None) -> str:
+    return _call("drawing_check", _d(doc))
+
+
+@server.tool(name="export_file", annotations=CHANGE, description=_desc("export"))
+def export_file(format: Literal["step", "x_t", "igs", "stl", "3mf", "png", "pdf", "dxf", "dwg"],
+                out: str | None = None, overwrite: bool = False, doc: str | None = None) -> str:
+    return _call("export", [format] + (["--out", out] if out else []) + (["--overwrite"] if overwrite else [])
+                 + _d(doc))
+
+
+@server.tool(name="rebuild", annotations=CHANGE, description=_desc("rebuild"))
+def rebuild(doc: str | None = None) -> str:
+    return _call("rebuild", _d(doc))
+
+
+@server.tool(name="component_state", annotations=CHANGE, description=_desc("component_state"))
+def component_state(action: Literal["suppress", "resolve", "hide", "show", "fix", "float"], name: str,
+                    doc: str | None = None) -> str:
+    return _call("component_state", ["--set", action, "--name", name] + _d(doc))
+
+
+@server.tool(name="feature_state", annotations=CHANGE, description=_desc("feature_state"))
+def feature_state(action: Literal["suppress", "unsuppress", "rename"], name: str, new_name: str | None = None,
+                  doc: str | None = None) -> str:
+    return _call("feature_state", ["--set", action, "--name", name] + (["--to", new_name] if new_name else [])
+                 + _d(doc))
+
+
+@server.tool(name="custom_properties", annotations=CHANGE, description=_desc("property"))
+def custom_properties(set_values: dict[str, str] | None = None, config: str | None = None,
+                      doc: str | None = None) -> str:
+    return _call("property", [f"{k}={v}" for k, v in (set_values or {}).items()]
+                 + (["--config", config] if config else []) + _d(doc))
+
+
+@server.tool(name="set_material", annotations=CHANGE, description=_desc("material"))
+def set_material(name: str, database: str | None = None, doc: str | None = None) -> str:
+    return _call("material", [name] + (["--db", database] if database else []) + _d(doc))
+
+
+@server.tool(name="insert_component", annotations=CHANGE, description=_desc("insert_component"))
+def insert_component(file: str, at_mm: list[float] | None = None, config: str | None = None, fix: bool = False,
+                     doc: str | None = None) -> str:
+    return _call("insert_component", [file] + (["--at", ",".join(str(v) for v in at_mm)] if at_mm else [])
+                 + (["--config", config] if config else []) + (["--fix"] if fix else []) + _d(doc))
+
+
+@server.tool(name="replace_component", annotations=CHANGE, description=_desc("replace_component"))
+def replace_component(file: str, name: str, all_instances: bool = False, config: str | None = None,
+                      doc: str | None = None) -> str:
+    return _call("replace_component", [file, "--name", name] + (["--all"] if all_instances else [])
+                 + (["--config", config] if config else []) + _d(doc))
+
+
+@server.tool(name="make_drawing", annotations=CHANGE, description=_desc("make_drawing"))
+def make_drawing(model: str, out: str | None = None, paper: Literal["A4", "A3", "A2", "A1"] = "A3",
+                 formats: list[str] | None = None, dims: bool = True, bom: bool = True, section: bool = False,
+                 close: bool = False, overwrite: bool = False) -> str:
+    return _call("make_drawing", [model] + (["--out", out] if out else []) + ["--paper", paper]
+                 + (["--formats", ",".join(formats)] if formats else []) + ([] if dims else ["--no-dims"])
+                 + ([] if bom else ["--no-bom"]) + (["--section"] if section else []) + (["--close"] if close else [])
+                 + (["--overwrite"] if overwrite else []))
+
+
+@server.tool(name="open_document", annotations=CHANGE, description=_desc("open"))
+def open_document(file: str, hidden: bool = False) -> str:
+    return _call("open", [file] + (["--hidden"] if hidden else []))
+
+
+@server.tool(name="close_document", annotations=CHANGE, description=_desc("close_doc"))
+def close_document(discard_changes: bool = False, doc: str | None = None) -> str:
+    return _call("close_doc", (["--discard"] if discard_changes else []) + _d(doc))
+
+
+@server.tool(name="save_document_as", annotations=CHANGE, description=_desc("save_as"))
+def save_document_as(file: str, copy: bool = False, overwrite: bool = False, doc: str | None = None) -> str:
+    return _call("save_as", [file] + (["--copy"] if copy else []) + (["--overwrite"] if overwrite else []) + _d(doc))
+
+
+@server.tool(name="configurations", annotations=CHANGE, description=_desc("configuration"))
+def configurations(activate: str | None = None, add: str | None = None, doc: str | None = None) -> str:
+    return _call("configuration", (["--activate", activate] if activate else []) + (["--add", add] if add else [])
+                 + _d(doc))
+
+
+@server.tool(name="component_configuration", annotations=CHANGE, description=_desc("component_config"))
+def component_configuration(name: str, config: str, all_matching: bool = False, doc: str | None = None) -> str:
+    return _call("component_config", ["--name", name, "--config", config] + (["--all"] if all_matching else [])
+                 + _d(doc))
+
+
+@server.tool(name="drawing_sheets", annotations=CHANGE, description=_desc("sheet"))
+def drawing_sheets(scale: str | None = None, doc: str | None = None) -> str:
+    return _call("sheet", (["--scale", scale] if scale else []) + _d(doc))
+
+
+@server.tool(name="drawing_bom", annotations=CHANGE, description=_desc("drawing_bom"))
+def drawing_bom(view: str | None = None, balloons: bool = False, doc: str | None = None) -> str:
+    return _call("drawing_bom", (["--view", view] if view else []) + (["--balloons"] if balloons else []) + _d(doc))
+
+
+@server.tool(name="add_chamfer", annotations=CHANGE, description=_desc("chamfer"))
+def add_chamfer(distance_mm: float, edges: Literal["selected", "x", "y", "z"] = "selected", angle_deg: float = 45,
+                name: str | None = None, var: str | None = None, doc: str | None = None) -> str:
+    return _call("chamfer", [str(distance_mm), "--edges", edges, "--angle", str(angle_deg)]
+                 + (["--name", name] if name else []) + (["--var", var] if var else []) + _d(doc))
+
+
+@server.tool(name="undo", annotations=CHANGE, description=_desc("undo"))
+def undo(steps: int = 1, doc: str | None = None) -> str:
+    return _call("undo", [str(steps)] + _d(doc))
+
+
+@server.tool(name="pattern_components", annotations=CHANGE, description=_desc("pattern_components"))
+def pattern_components(seeds: str | None = None, axis: str | None = None, count: int | None = None,
+                       spacing: float | None = None, circular: bool = False, axis2: str | None = None,
+                       count2: int | None = None, spacing2: float | None = None, flip: bool = False,
+                       name: str | None = None, var: str | None = None, modify: str | None = None,
+                       doc: str | None = None) -> str:
+    a = [seeds] if seeds else []
+    for flag, v in (("--axis", axis), ("--count", count), ("--spacing", spacing), ("--axis2", axis2),
+                    ("--count2", count2), ("--spacing2", spacing2), ("--name", name), ("--var", var),
+                    ("--modify", modify)):
+        if v is not None:
+            a += [flag, str(v)]
+    return _call("pattern_components", a + (["--circular"] if circular else []) + (["--flip"] if flip else [])
+                 + _d(doc))
+
+
+@server.tool(name="mirror_components", annotations=CHANGE, description=_desc("mirror_components"))
+def mirror_components(components: str, plane: str, doc: str | None = None) -> str:
+    return _call("mirror_components", [components, "--plane", plane] + _d(doc))
+
+
+@server.tool(name="sweep_global", annotations=CHANGE, description=_desc("sweep"))
+def sweep_global(name: str, start: float, end: float, steps: int = 5, a: str | None = None, b: str | None = None,
+                 interference: bool = True, keep: bool = False, doc: str | None = None) -> str:
+    return _call("sweep", [name, "--from", str(start), "--to", str(end), "--steps", str(steps)]
+                 + (["--a", a, "--b", b] if a and b else []) + ([] if interference else ["--no-interference"])
+                 + (["--keep"] if keep else []) + _d(doc))
+
+
+@server.tool(name="add_drawing_view", annotations=CHANGE, description=_desc("add_view"))
+def add_drawing_view(kind: Literal["projected", "section", "detail", "model"], of: str | None = None,
+                     at_mm: str | None = None, orientation: str | None = None, model: str | None = None,
+                     scale: str | None = None, radius_mm: float | None = None, center_mm: str | None = None,
+                     label: str | None = None, doc: str | None = None) -> str:
+    a = [kind]
+    for flag, v in (("--of", of), ("--at", at_mm), ("--orientation", orientation), ("--model", model),
+                    ("--scale", scale), ("--radius", radius_mm), ("--center", center_mm), ("--label", label)):
+        if v is not None:
+            a += [flag, str(v)]
+    return _call("add_view", a + _d(doc))
+
+
+@server.tool(name="dimension_drawing_view", annotations=CHANGE, description=_desc("dimension_view"))
+def dimension_drawing_view(view: str | None = None, tidy: bool = True, doc: str | None = None) -> str:
+    return _call("dimension_view", (["--view", view] if view else []) + ([] if tidy else ["--no-tidy"]) + _d(doc))
+
+
+@server.tool(name="add_hole", annotations=CHANGE, description=_desc("hole"))
+def add_hole(size: str, at_mm: str, kind: Literal["clearance", "tap", "drill"] = "clearance",
+             depth_mm: float | None = None, diameter_mm: float | None = None, name: str | None = None,
+             var: str | None = None, doc: str | None = None) -> str:
+    a = [size, "--at", at_mm, "--type", kind]
+    for flag, v in (("--depth", depth_mm), ("--diameter", diameter_mm), ("--name", name), ("--var", var)):
+        if v is not None:
+            a += [flag, str(v)]
+    return _call("hole", a + _d(doc))
+
+
+def _opts(pairs):
+    a = []
+    for flag, v in pairs:
+        if v is not None and v is not False:
+            a += [flag] if v is True else [flag, str(v)]
+    return a
+
+
+@server.tool(name="drawing_table", annotations=CHANGE, description=_desc("table"))
+def drawing_table(table: str | None = None, selected: bool = False, show: bool = False, rows: str | None = None,
+                  start: int | None = None, cells: dict[str, str] | None = None, row_height_mm: float | None = None,
+                  new: Literal["top-right", "top-left", "bottom-right", "bottom-left"] | None = None,
+                  cols: int | None = None, doc: str | None = None) -> str:
+    """rows: the pasted rows themselves (tab separated); written to a file for the worker."""
+    path = swx.stdin_file("table", rows, ".txt") if rows else None
+    return _call("table", [f"{k}={v}" for k, v in (cells or {}).items()]
+                 + _opts((("--table", table), ("--selected", selected), ("--show", show), ("--rows", path),
+                          ("--start", start), ("--row-height", row_height_mm), ("--new", new), ("--cols", cols)))
+                 + _d(doc))
+
+
+@server.tool(name="display_states", annotations=CHANGE, description=_desc("display_state"))
+def display_states(add: str | None = None, activate: str | None = None, show: str | None = None,
+                   others: Literal["hide", "transparent"] | None = None, component: str | None = None,
+                   use: str | None = None, doc: str | None = None) -> str:
+    return _call("display_state", _opts((("--add", add), ("--activate", activate), ("--show", show),
+                                         ("--others", others), ("--component", component), ("--use", use)))
+                 + _d(doc))
 
 
 @server.tool(name="worker_status", annotations=READ, description=contract.COMMANDS["status"]["summary"])
