@@ -31,6 +31,11 @@ RETRIES = 1           # an agent cut by a fault (not by its own work) starts onc
 # agents after it wait, and the main chat decides. Tokens count everything read (cache reads too).
 AGENT_TOKENS = int(os.environ.get("SWPANEL_AGENT_TOKENS") or 1_200_000)
 AGENT_CALLS = int(os.environ.get("SWPANEL_AGENT_CALLS") or 60)
+# At its ceiling an agent goes on in a FRESH process: most of its tokens were its own conversation read again, so a
+# new one with a short handover (what it did, which files) is cheaper than going on, and nobody has to restart it.
+# 2026-12-29: 7 of 10 drawing agents stopped at the ceiling and their tasks were started over by hand. Each go has
+# the full ceiling, so one task uses at most (1 + CONTINUES) x AGENT_TOKENS.
+CONTINUES = 2
 RETRY_DELAY = 20      # seconds: a restarted worker needs ~20 s; an overloaded API a little patience
 # a fault outside the agent's own work: the worker went away or restarted, SolidWorks dropped the call, the API
 # was overloaded. Not a [[NEED]] (the agent asks the user), not a stop, not "SolidWorks is not open".
@@ -41,6 +46,14 @@ FAULT = re.compile(r"worker restarted|worker not running: the Claude tab|Connect
 # characters per batch into the resumed chat, re-read on every later call (2026-12-09: 11.5k-character report).
 TASK_ECHO = 160
 IMAGE = re.compile(r"\[\[IMAGE\s+(.+?)\]\]")
+FILE_IN_CMD = re.compile(r'"([^"]+\.py)"')
+
+
+def _last_words(text, n=600):
+    text = " ".join((text or "").split())
+    return text if len(text) <= n else "..." + text[-n:]
+
+
 NEED = re.compile(r"\[\[NEED\]\]\s*(.+)", re.S)
 
 
@@ -69,21 +82,23 @@ class Agent:
         self.attempt, self.fault, self.not_before, self.work = 1, None, 0.0, None
         self.after, self.model, self.inputs = [], None, ""     # build order, Claude model, results it builds on
         self.live, self.over = {}, None     # usage per API message while it runs; why it was stopped at its ceiling
+        self.go, self.handover, self.files = 1, "", []      # its go after a ceiling, what the next go is told
+        self.base_tokens, self.base_calls = 0, 0            # used before this go: the ceiling counts one go
         self.manager, self.parent = False, None     # a manager plans its sub-assembly, workers build the parts
 
     def as_dict(self):
         return {"id": self.id, "name": self.name, "task": self.task, "state": self.state, "step": self.step,
                 "steps": list(self.steps), "text": self.text, "images": list(self.images), "need": self.need,
                 "s": round((self.t1 or time.time()) - self.t0, 1) if self.t0 else 0.0,
-                "attempt": self.attempt, "fault": self.fault, "work": self.work, "after": list(self.after),
+                "attempt": self.attempt, "go": self.go, "fault": self.fault, "work": self.work, "after": list(self.after),
                 "model": self.model, "tokens": tokens(self.usage), "manager": self.manager, "parent": self.parent}
 
 
 class AgentManager:
     def __init__(self, launch, out, max_parallel=MAX_PARALLEL, lang="he", retries=RETRIES, retry_delay=RETRY_DELAY,
-                 on_finish=None, max_tokens=AGENT_TOKENS, max_calls=AGENT_CALLS):
+                 on_finish=None, max_tokens=AGENT_TOKENS, max_calls=AGENT_CALLS, continues=CONTINUES):
         self.launch, self.out, self.max = launch, out, max(1, int(max_parallel))
-        self.max_tokens, self.max_calls = max_tokens, max_calls
+        self.max_tokens, self.max_calls, self.continues = max_tokens, max_calls, continues
         self.retries, self.retry_delay = retries, retry_delay
         self.on_finish = on_finish      # called with the agent when it ends for good
         self.lang = lang
@@ -247,6 +262,7 @@ class AgentManager:
                         if blk.get("type") == "tool_use":
                             a.step = panel_steps.step_label(blk.get("name"), blk.get("input"), self.lang)
                             a.steps.append(a.step)
+                            self._note_file(a, blk)
                             self._emit(a)
                         elif blk.get("type") == "text" and blk.get("text", "").strip():
                             a.text = blk["text"].strip()
@@ -257,9 +273,12 @@ class AgentManager:
         except Exception as e:                       # a broken pipe is a failed agent, never a dead tab
             a.text = (a.text + f"\n(stream error: {e})").strip()
         with self.lock:
+            if a.over is not None and a.state != "stopped" and self._continue(a):
+                return
             if a.over is not None and a.state != "stopped":
                 a.state = "done"            # reported as stopped short: dependents wait, the main chat decides
-                a.text = (f"{a.text}\n[[NEED]] stopped at its ceiling: {a.over}. What it saved is in its folder; "
+                a.text = (f"{a.text}\n[[NEED]] stopped at its ceiling: {a.over}"
+                          f"{f', in go {a.go} of {a.go}' if a.go > 1 else ''}. What it saved is in its folder; "
                           "finish it in smaller steps, or raise the ceiling in settings.").strip()
             elif a.state == "stopped":
                 pass
@@ -291,7 +310,7 @@ class AgentManager:
 
     def _over(self, a):
         """Past its token or tool-call ceiling: stop the process (the stream then ends) and say why."""
-        used, calls = tokens(a.usage), len(a.steps)
+        used, calls = tokens(a.usage) - a.base_tokens, len(a.steps) - a.base_calls
         if self.max_tokens and used > self.max_tokens:
             a.over = f"{used // 1000}k tokens of {self.max_tokens // 1000}k, after {calls} tool calls"
         elif self.max_calls and calls > self.max_calls:
@@ -302,6 +321,38 @@ class AgentManager:
             a.proc.kill()
         except Exception:
             pass
+        return True
+
+    @staticmethod
+    def _note_file(a, blk):
+        """The files it wrote and the scripts it ran, newest last: the next go starts from them."""
+        inp = blk.get("input") or {}
+        if blk.get("name") in ("Write", "Edit"):
+            paths = [inp.get("file_path")]
+        elif blk.get("name") == "Bash":
+            paths = [p for p in FILE_IN_CMD.findall(inp.get("command") or "") if not p.endswith("swx.py")]
+        else:
+            return
+        for p in paths:
+            if p:
+                a.files = [f for f in a.files if f != p] + [p]
+
+    def _continue(self, a):
+        """At its ceiling: queue it once more to go on in a fresh process, told what this go did. -> True when
+        queued; False when its goes are used up (then it is reported, as a stop that needs the user)."""
+        if a.go > self.continues or NEED.search(a.text or ""):
+            return False
+        done = a.steps[a.base_calls:]
+        a.handover = (
+            f"Go {a.go + 1} of {self.continues + 1}: your previous go was stopped at its ceiling ({a.over}), not by "
+            "an error. You do not have its conversation. First look at what is already saved and check it once; keep "
+            "what is finished, and do only what is missing. Do not read all the inputs again.\n"
+            f"Files it wrote or ran, newest last: {', '.join(a.files[-15:]) or 'none'}\n"
+            f"Its last steps: {'; '.join(done[-8:]) or 'none'}\n"
+            f"Its last words: {_last_words(a.text) or 'none'}")
+        a.go += 1
+        a.base_tokens, a.base_calls = tokens(a.usage), len(a.steps)
+        self._requeue(a)
         return True
 
     def _retry(self, a, final):
@@ -316,6 +367,11 @@ class AgentManager:
             return False
         a.fault = (m.group(0) if m else "the agent's process ended without a result")
         a.attempt += 1
+        self._requeue(a)
+        return True
+
+    def _requeue(self, a):
+        """Back in the queue, to start after retry_delay (a script it left running in SolidWorks can end)."""
         a.state, a.step, a.proc = "queued", "", None
         a.not_before = time.time() + self.retry_delay
         self._emit(a)
@@ -325,7 +381,6 @@ class AgentManager:
             t.start()
         else:
             self._schedule()
-        return True
 
     def stop_all(self):
         with self.lock:

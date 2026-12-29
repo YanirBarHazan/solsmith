@@ -295,7 +295,7 @@ def test_agent_stopped_at_token_ceiling_holds_its_dependents():
         started.append(a.name)
         procs[a.name] = FakeProc(_costly(30, 100_000) if a.name == "carrier" else run_events("ok"), gate)
         return procs[a.name]
-    m = ag.AgentManager(launch, q, lang="en", max_tokens=1_000_000, max_calls=0)
+    m = ag.AgentManager(launch, q, lang="en", max_tokens=1_000_000, max_calls=0, continues=0)
     m.add_batch([("carrier", "build", {}), ("asm", "assemble", {"after": ["carrier"]})])
     gate.set()
     seen = drain(q, lambda k, p: k == "agents_done")
@@ -308,12 +308,53 @@ def test_agent_stopped_at_token_ceiling_holds_its_dependents():
 
 def test_agent_stopped_at_tool_call_ceiling():
     q, gate = queue.Queue(), threading.Event()
-    m = ag.AgentManager(lambda a: FakeProc(_costly(30, 10), gate), q, lang="en", max_tokens=0, max_calls=5)
+    m = ag.AgentManager(lambda a: FakeProc(_costly(30, 10), gate), q, lang="en", max_tokens=0, max_calls=5, continues=0)
     m.add("part", "build")
     gate.set()
     seen = drain(q, lambda k, p: k == "agents_done")
     a = [p for k, p in seen if k == "agents_done"][0][0]
     assert "6 tool calls of 5" in a["need"] and len(a["steps"]) == 6
+
+
+def _go_events(n_calls, script):
+    ev = _costly(n_calls, 100_000)
+    ev[0]["message"]["content"] = [{"type": "text", "text": "Sheet 1 is saved."},
+                                   {"type": "tool_use", "name": "Write", "input": {"file_path": script}}]
+    return ev
+
+
+def test_an_agent_at_its_ceiling_goes_on_in_a_fresh_process():
+    """2026-12-29: 7 of 10 drawing agents stopped at the ceiling and were started over by hand."""
+    q, gate, seen = queue.Queue(), threading.Event(), []
+    gate.set()
+
+    def launch(a):
+        seen.append((a.name, a.handover))
+        if a.name == "asm":
+            return FakeProc(run_events("assembled"), gate)
+        return FakeProc(_go_events(30 if len(seen) == 1 else 4, "C:/w/drw02.py"), gate)
+    m = ag.AgentManager(launch, q, lang="en", max_tokens=1_000_000, max_calls=0, retry_delay=0)
+    m.add_batch([("drawing", "draw", {}), ("asm", "assemble", {"after": ["drawing"]})])
+    done = [p for k, p in drain(q, lambda k, p: k == "agents_done") if k == "agents_done"][0]
+    st = {a["name"]: a for a in done}
+    assert [n for n, _ in seen] == ["drawing", "drawing", "asm"] and seen[0][1] == ""
+    assert "C:/w/drw02.py" in seen[1][1] and "Sheet 1 is saved." in seen[1][1] and "Go 2 of 3" in seen[1][1]
+    d = st["drawing"]
+    assert d["state"] == "done" and d["need"] is None and d["go"] == 2 and d["attempt"] == 1
+    assert d["tokens"] > 1_300_000 and st["asm"]["state"] == "done"      # both goes are counted
+
+
+def test_an_agent_that_never_finishes_stops_after_its_goes():
+    q, gate, n = queue.Queue(), threading.Event(), []
+    gate.set()
+
+    def launch(a):
+        n.append(a.name)
+        return FakeProc(_costly(30, 10), gate)
+    m = ag.AgentManager(launch, q, lang="en", max_tokens=0, max_calls=5, retry_delay=0)
+    m.add("part", "build")
+    a = [p for k, p in drain(q, lambda k, p: k == "agents_done") if k == "agents_done"][0][0]
+    assert len(n) == 1 + ag.CONTINUES and "6 tool calls of 5" in a["need"] and len(a["steps"]) == 6 * len(n)
 
 
 def test_a_manager_hands_out_its_parts_and_what_waits_for_it_waits_for_its_assembly():

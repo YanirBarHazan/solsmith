@@ -133,3 +133,19 @@ def test_a_starting_solidworks_is_not_reported_unreachable_at_once(tmp_path, mon
     now[0] += tp.UNREACHABLE_GRACE
     tp.watch_once()
     assert "does not accept connections" in (tmp_path / "taskpane.log").read_text(encoding="utf-8")
+
+
+def test_claude_env_keeps_utf8_and_the_bound_document():
+    """2026-12: a second claude_env() replaced the first, and UTF-8 and SWX_JOB were silently gone."""
+    env = tp.claude_env()
+    assert env["PYTHONUTF8"] == "1" and env["PYTHONIOENCODING"] == "utf-8" and env["SWX_JOB"] == tp.JOB
+
+
+def test_no_function_is_defined_twice_in_the_tab():
+    import ast
+    import collections
+    with open(tp.__file__, encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    for scope in [tree] + [n for n in tree.body if isinstance(n, ast.ClassDef)]:
+        names = collections.Counter(n.name for n in scope.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)))
+        assert not [k for k, v in names.items() if v > 1]

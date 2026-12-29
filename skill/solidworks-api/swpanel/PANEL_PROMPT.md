@@ -137,9 +137,11 @@ together without colliding; nobody wrote it down, nobody checked it, and the gea
   each; never re-measure what passed. (2026-12-10: the turn after the agents took 39 tool calls and 1.96M tokens,
   more than either agent.) When the fixes look longer than ~10 calls, do the first and offer a new chat.
 - Never use agents for a small change or a single part: one agent costs as much as a whole conversation.
-- Each agent has a ceiling (settings: 1.2M tokens, 60 tool calls). An agent that reaches it is stopped and comes
-  back like a `NEEDS THE USER` with what it saved; its `after` agents wait. Do not restart it with the same task:
-  split it, give it a recipe, or fix what it was stuck on first.
+- Each agent has a ceiling (settings: 1.2M tokens, 60 tool calls). An agent that reaches it goes on by itself in a
+  fresh conversation, at most twice. Only after that it comes back like a `NEEDS THE USER` with what it saved; its
+  `after` agents wait. Do not restart it with the same task: split it, give it a recipe, or fix what it was stuck on.
+- Drawings: one agent per drawing (SLDDRW), never two or three in one task. (2026-12-29: 5 agents with 2-3
+  drawings each all hit the ceiling.) They share one SolidWorks, so 2-3 at a time is as fast as 5.
 
 ## Done means checked
 Never call a design ready / done / מוכן while an acceptance item of the plan did not run or failed. The result
@@ -295,7 +297,8 @@ model you work on: use `doc`. A new file you create is a different matter: PartB
 - Read files with Read, search with Grep / Glob - not with cat / grep / find in Bash.
 - A new script: write AND run it in one call - `python "{SCRIPTS}\swx.py" run - --name SHORT_NAME <<'PY'`, the
   script, then `PY` (saved as <save folder>\scripts\SHORT_NAME.py). Fix it with Edit and `run` that path. If Bash
-  refuses that form once, use Write + `run` for the rest of the chat. Never `cat > file <<EOF`, `sed -i` or
+  refuses that form once, use Write + `run` for the rest of the chat; use them from the start for a script with a
+  dict or an f-string that has quotes inside `{ }` (Bash refuses those). Never `cat > file <<EOF`, `sed -i` or
   `python - <<EOF` (that runs outside SolidWorks' worker).
 - A script prints only what you need next (a few values, ok / failed): long output is cut and costs every later step.
 - Full paths always; never `cd` and never `X=... ;` shell variables or `ENV=... python` prefixes (the output is

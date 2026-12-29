@@ -163,6 +163,7 @@ TXT = {                      # every line the tab itself shows; panel.html holds
         "agents_tokens": "(הסוכנים השתמשו בכ-{k} אלף טוקנים)",
         "agents_max": "סוכנים במקביל: {n}",
         "agents_pro": "בגרסה החינמית עד 3 סוכנים במקביל. ב-Pro עד 8: github.com/YanirBarHazan/solsmith/blob/main/PLANS.md",
+        "agent_go": "{name} הגיע לתקרה - ממשיך לבד ממה שכבר נשמר, סבב {n}.",
         "agent_retry": "{name} נקטע בגלל תקלה ({why}) - ממשיך ממה שכבר נשמר, ניסיון {n}.",
         "wd_restart": "העובד של סולידוורקס הפסיק לענות - הפעלתי אותו מחדש.",
         "wd_kill": "העובד של סולידוורקס נתקע ({why}) - הפעלתי אותו מחדש, והעבודה ממשיכה.",
@@ -296,6 +297,7 @@ TXT = {                      # every line the tab itself shows; panel.html holds
         "agents_tokens": "(the agents used about {k}k tokens)",
         "agents_max": "Agents at a time: {n}",
         "agents_pro": "The free version runs up to 3 agents at a time. Pro runs up to 8: github.com/YanirBarHazan/solsmith/blob/main/PLANS.md",
+        "agent_go": "{name} reached its ceiling - going on by itself from what it saved, go {n}.",
         "agent_retry": "{name} was cut by a fault ({why}) - going on from what it saved, attempt {n}.",
         "wd_restart": "The SolidWorks worker stopped answering - I started it again.",
         "wd_kill": "The SolidWorks worker was stuck ({why}) - I restarted it and the work goes on.",
@@ -405,12 +407,6 @@ def usage_limit(text, now=None):
     return {"kind": kind, "reset": reset}
 
 
-def claude_env():
-    """Claude's shell: UTF-8 output without a PYTHONIOENCODING=... prefix on every command (a prefix the permission
-    rules do not match - the logs show it denied), and the job file that binds swx commands to one document."""
-    return dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1", SWX_JOB=JOB)
-
-
 def icon_bmp(path):
     w = h = 16
     rows = []
@@ -446,9 +442,11 @@ SECURITY_DOC = "https://github.com/YanirBarHazan/solsmith/blob/main/docs/securit
 
 
 def claude_env():
-    """The environment of the Claude Code processes the tab starts: a company policy may turn off Claude Code's own
-    non-essential traffic (usage metrics, error reports, surveys, /feedback). The model connection itself stays."""
-    env = dict(os.environ)
+    """The environment of the Claude Code processes the tab starts. UTF-8 for every Python they run (without it a
+    Hebrew script on stdin was read as cp1255), and the job file that binds swx commands to one document. A company
+    policy may turn off Claude Code's own non-essential traffic (usage metrics, error reports, surveys, /feedback);
+    the model connection itself stays."""
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1", SWX_JOB=JOB)
     if not policy.allowed("claude_nonessential_traffic"):
         env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
         env["DISABLE_TELEMETRY"] = "1"
@@ -827,6 +825,8 @@ class Bridge:
                        "A worker sees only its own line. Keep the plan short: it is read by programs, not people.")
         if a.inputs:                # the agents it waits for: their reports and folders (open their parts there)
             prompt += "\n\nFinished before you (use their files, do not rebuild them):\n" + a.inputs
+        if a.handover:              # it reached its ceiling: a fresh process goes on, without the old conversation
+            prompt += "\n\n" + a.handover
         if a.attempt > 1:           # a retry after a fault: go on from what the first attempt saved
             have = sorted(f for f in os.listdir(work) if os.path.isfile(os.path.join(work, f)))[:40]
             prompt += (f"\n\nAttempt {a.attempt}: the previous attempt was cut by a fault outside your work "
@@ -840,7 +840,7 @@ class Bridge:
                "--effort", self.set.get("agent_effort") or self.set.get("effort", "medium"),
                "--model", agentsmod.pick_model(a.task, a.model, self.agent_model()), "--add-dir", self.set["save_dir"]]
         log(f"agent {a.id} {a.name!r} started model={agentsmod.pick_model(a.task, a.model, self.agent_model())} "
-            f"attempt={a.attempt}")
+            f"attempt={a.attempt} go={a.go}")
         return subprocess.Popen(cmd, cwd=conv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, encoding="utf-8", errors="replace",
                                 env=dict(claude_env(), SWX_PRIORITY="low"),   # the user's own requests go first
@@ -1664,10 +1664,13 @@ class Bridge:
                 self.bubble(self.t("newchat_q", k=k), card=self.card([("carry", self.t("carry_btn"), "ok"),
                                                                       ("keep", self.t("keep_btn"), "no")]))
         elif kind == "agent":
-            old = self.ag.get(p["id"], {}).get("state")
+            was = self.ag.get(p["id"], {})
+            old = was.get("state")
             self.ag[p["id"]] = p
             self.show_agents()
-            if old in ("running", "failed") and p["state"] == "queued" and p.get("fault"):
+            if p.get("go", 1) > was.get("go", 1):
+                self.sys(self.t("agent_go", name=p["name"], n=p["go"]))
+            elif old in ("running", "failed") and p["state"] == "queued" and p.get("fault"):
                 self.sys(self.t("agent_retry", name=p["name"], why=p["fault"], n=p.get("attempt", 2)))
             if old == "running" and p["state"] in ("done", "failed"):
                 key = "agent_done" if p["state"] == "done" else "agent_failed"

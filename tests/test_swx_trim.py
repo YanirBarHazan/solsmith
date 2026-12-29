@@ -25,3 +25,15 @@ def test_script_from_stdin(tmp_path):
                                  folder=str(tmp_path))
     path = tmp_path / "cablefix.py"
     assert argv == [str(path), "--timeout", "60"] and path.read_text() == "print(1)\n"
+
+
+def test_hebrew_script_on_stdin_whatever_the_code_page(tmp_path):
+    """Hebrew Windows: stdin decoded as cp1255 stopped the script with 'surrogates not allowed'."""
+    src = 'print("\u05e2\u05de\u05d5\u05d3 \u05dd")\n'
+    for enc in ("cp1255", "utf-8"):
+        f = io.TextIOWrapper(io.BytesIO(src.replace("\n", "\r\n").encode("utf-8")), encoding=enc,
+                             errors="surrogateescape")
+        swx.script_from_stdin(["-", "--name", "heb"], f, folder=str(tmp_path))
+        assert (tmp_path / "heb.py").read_text(encoding="utf-8") == src
+    old = io.TextIOWrapper(io.BytesIO("\u05e2\u05de".encode("cp1255")), encoding="cp1255")
+    assert swx.read_stdin(old) == "\u05e2\u05de"
