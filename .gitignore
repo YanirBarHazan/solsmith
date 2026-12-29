@@ -12,3 +12,5 @@ secrets.h
 # Pro bundle (downloaded per subscriber, never committed)
 skill/solidworks-api/pro/
 skill/solidworks-api/pro.new/
+build/
+*.egg-info/

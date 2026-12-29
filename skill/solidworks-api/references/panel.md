@@ -23,9 +23,9 @@ No add-in, no C#, no registry, no admin rights. Tested on 2019 SP3 (2026-11-18).
     python swx.py fillet R [--edges selected|x|y|z] [--name N] [--var V]   radius driven by a new global
     python swx.py save
     python swx.py run script.py [--timeout S]  ready names: sw, doc, c (sw_common), swcad, PartBuilder, T, step
-    python swx.py run - <<'EOF' ... EOF        the same, the code inline from stdin (or `run -c "CODE"`): one tool
+    python swx.py run - --name NAME <<'PY' ... PY   the same, the code from stdin (or `run -c "CODE"`): one tool
                                                call instead of Write + run, and the code is not in the chat twice;
-                                               swx keeps it in logs/run-HHMMSS-NNN.py for a re-run
+                                               kept as <save folder>/scripts/NAME.py for a re-run
     python swx.py help [MODULE[.FUNCTION]]     signatures + first doc line (ast, no import): `help asmtools` is 6 k
                                                characters instead of Reading 49 k; MODULE.FUNCTION = its whole doc
     python swx.py status                       what runs now, for how long, its last step (answers at once)
@@ -60,8 +60,9 @@ worker.json`: port + token, 127.0.0.1 only). Fast mode is on only while a comman
 Measured: `info` 0.12 s (1.9 s before fast mode), `set` + rebuild + measure 0.2 s.
 
 ### Short answers
-Every `swx` answer (a script's prints + its result) is cut at 1500 characters (`SHORT_MAX`); the whole of it goes
-to `logs/<cmd>-HHMMSS-NNN.txt` in the working folder and the cut answer ends with that path - Grep / Read it when
+A script's prints are cut to head + tail (whole text in `last_run.txt`). An answer is cut at 4000 characters
+(`SHORT_MAX`; 1500 at first - too short: in the week of 2026-12-21 a cut output was read again 52 times); all of it goes to
+`logs/<cmd>-HHMMSS-NNN.txt` in the working folder and the cut answer ends with that path - Grep / Read it when
 the detail is needed. `--full` or `SWX_SHORT=0` prints everything. Why: in the 2026-12-10 logs about a quarter of
 a long chat's context was tool output that every later call re-read.
 
@@ -71,7 +72,7 @@ lists them all) and three more from the 2026-12-10 logs, where each request cost
 
     move PART-1 [--by DX,DY,DZ] [--to X,Y,Z] [--rotate AXIS:DEG[@X,Y,Z]] [--like REF]
                 [--mirror-of REF --plane x|y|z [--at MM]] [--float]
-        Sets the component transform (IComponent2.Transform2), rebuilds, reads it back. Order: like / mirror-of,
+        Sets the component transform (SetTransformAndSolve2), rebuilds, reads it back. Order: like / mirror-of,
         rotate, to, by. --mirror-of places a symmetric part where REF would be mirrored about the plane x|y|z = at
         (the frame stays right-handed: the local axis most along the plane normal is turned back - a part that is
         not symmetric needs mirror_components' opposite-hand version). Answer: from_mm, to_mm, mates;

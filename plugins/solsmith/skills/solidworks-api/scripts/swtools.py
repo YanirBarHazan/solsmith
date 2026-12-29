@@ -1771,7 +1771,10 @@ def _set_frame(w, c, axes, origin):
     from win32com.client import VARIANT
     mu = w.sw.GetMathUtility()
     xf = mu.CreateTransform(VARIANT(pythoncom.VT_ARRAY | pythoncom.VT_R8, data_of(axes, origin)))
-    c.Transform2 = xf
+    try:                                # live 2026-12-11: setting Transform2 -> 'Member not found' (late bound)
+        c.SetTransformAndSolve2(xf)
+    except Exception:
+        c.Transform2 = xf
 
 
 def _one_comp(doc, name):

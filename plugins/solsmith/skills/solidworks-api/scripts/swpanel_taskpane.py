@@ -39,6 +39,7 @@ STOP = os.path.join(PANEL, "taskpane.stop")
 WATCH_EVERY = 5         # seconds between the watchdog's looks at the worker (watchdog.py)
 SETTINGS = os.path.join(PANEL, "settings.json")
 UPDATE_STATE = os.path.join(PANEL, "update.json")
+CHAT_STATE = os.path.join(PANEL, "chat_state.json")  # fresh-chat mode: what carries from one request to the next
 JOB = os.path.join(PANEL, "job.json")             # the document the current request is bound to (swx.bind_job)
 TAB_STATE = os.path.join(PANEL, "tab.json")        # pid of the process that drives the tab + SolidWorks' pid
 DEFAULT_DIR = os.path.join(os.path.expanduser("~"), "Documents", "Claude SolidWorks")
@@ -73,6 +74,8 @@ TXT = {                      # every line the tab itself shows; panel.html holds
         "new": "שיחה חדשה",
         "newchat_q": "השיחה הזאת כבר ארוכה: כל צעד קורא מחדש כ־{k} אלף טוקנים. שיחה חדשה שמתחילה מסיכום קצר תחסוך את רובם.",
         "carry_btn": "שיחה חדשה עם סיכום",
+        "idle_q": "עברו {m} דקות מאז הצעד האחרון, והזיכרון הזמני של השיחה כבר פג: המשך כאן יקרא מחדש את כל השיחה (כ־{k} אלף טוקנים). שיחה חדשה עם סיכום קצר עולה הרבה פחות.",
+        "idle_keep": "להמשיך כאן בכל זאת",
         "keep_btn": "להמשיך כאן",
         "kept": "ממשיכים בשיחה הזאת.",
         "carrying": "מכין סיכום קצר לשיחה החדשה...",
@@ -136,14 +139,14 @@ TXT = {                      # every line the tab itself shows; panel.html holds
         "pro_price": "99 ₪ לחודש · ביטול בכל עת",
         "pro_buy": "שדרג ל-Pro",
         "pro_plans": "מה כלול",
-        "pro_mail_q": "באיזה מייל תשלם? אחרי התשלום Pro נפתח במחשב הזה לבד - בלי מפתח ובלי הגדרות.",
+        "pro_mail_q": "באיזה מייל תשלם? אחרי התשלום Pro נפתח במחשב הזה לבד - בלי מפתח ובלי הגדרות. שים לב: יכולות ה-Pro עובדות כרגע רק בהתקנה הרגילה של SolSmith, לא בתוסף.",
         "pro_mail_ph": "המייל לתשלום",
         "pro_go": "המשך לתשלום",
         "pro_bad_mail": "המייל לא נראה תקין, נסה שוב.",
         "pro_too_many": "יותר מדי ניסיונות - נסה שוב בעוד שעה.",
         "pro_fail": "לא הצלחתי להתחבר לשרת: {e}",
         "pro_wait": "ממתין לתשלום של {m} · Pro ייפתח כאן אוטומטית",
-        "pro_done": "Pro פעיל במחשב הזה ✓ (עד {d}). כל יכולות ה-Pro זמינות עכשיו.",
+        "pro_done": "Pro פעיל במחשב הזה ✓ (עד {d}). כדי להשתמש ביכולות ה-Pro, התקן את הגרסה הרגילה של SolSmith (הרישיון עובר איתך): https://github.com/YanirBarHazan/solsmith#quick-start-5-minutes-no-code",
         "pro_update_q": "עדכון ל-Pro מוכן ונבדק ({n} קבצים השתנו). להתקין?",
         "pro_updated": "יכולות ה-Pro עודכנו.",
         "pro_expired": "לא הגיע תשלום עם {m} תוך 48 שעות. אפשר להתחיל שוב מ\"שדרג ל-Pro\".",
@@ -203,6 +206,8 @@ TXT = {                      # every line the tab itself shows; panel.html holds
         "new": "New chat",
         "newchat_q": "This chat is long: every step re-reads about {k}k tokens. A new chat that starts from a short summary saves most of that.",
         "carry_btn": "New chat with a summary",
+        "idle_q": "{m} minutes since the last step, and this chat's cache has expired: going on here re-reads the whole chat (about {k}k tokens). A new chat with a short summary costs far less.",
+        "idle_keep": "Keep going here anyway",
         "keep_btn": "Keep going here",
         "kept": "Continuing in this chat.",
         "carrying": "Writing a short summary for the new chat...",
@@ -266,14 +271,14 @@ TXT = {                      # every line the tab itself shows; panel.html holds
         "pro_price": "₪99 a month · cancel any time",
         "pro_buy": "Upgrade to Pro",
         "pro_plans": "What's included",
-        "pro_mail_q": "Which email will you pay with? After the payment Pro turns on on this PC by itself - no key, no setup.",
+        "pro_mail_q": "Which email will you pay with? After the payment Pro turns on on this PC by itself - no key, no setup. Note: Pro features run only in the regular SolSmith install for now, not in the plugin.",
         "pro_mail_ph": "Email for the payment",
         "pro_go": "Continue to payment",
         "pro_bad_mail": "That email does not look right - try again.",
         "pro_too_many": "Too many tries - try again in an hour.",
         "pro_fail": "Could not reach the server: {e}",
         "pro_wait": "Waiting for the payment of {m} · Pro turns on here by itself",
-        "pro_done": "Pro is active on this PC ✓ (until {d}). All Pro features are available now.",
+        "pro_done": "Pro is active on this PC ✓ (until {d}). To use the Pro features, install the regular SolSmith version (your licence carries over): https://github.com/YanirBarHazan/solsmith#quick-start-5-minutes-no-code",
         "pro_update_q": "A Pro update is ready and verified ({n} files changed). Install it?",
         "pro_updated": "Pro features updated.",
         "pro_expired": "No payment with {m} arrived within 48 hours. Start again from \"Upgrade to Pro\".",
@@ -1014,6 +1019,45 @@ class Bridge:
     def save_settings(self):
         write_json(SETTINGS, self.set)
 
+    def fresh(self):
+        """One fresh, short conversation per request (default). settings.json "fresh_chat": false = the old way,
+        one conversation resumed for the whole chat."""
+        return self.set.get("fresh_chat", True) is not False
+
+    def chat_state(self):
+        try:
+            with open(CHAT_STATE, encoding="utf-8") as f:
+                return json.load(f) or {}
+        except (OSError, ValueError):
+            return {}
+
+    def save_chat_state(self, state):
+        """After each request: Claude's <state> block (or the previous one when it wrote none), plus this request
+        and its answer - all the next request's fresh conversation gets from this one."""
+        old = self.chat_state()
+        st = {"state": state or old.get("state") or "", "request": self.last_request or "",
+              "reply": panel_steps.parse_state(self.last_reply or "")[0], "t": time.time()}
+        write_json(CHAT_STATE, st)
+
+    def chat_entries(self):
+        """This chat's lines from chat.log.jsonl (user requests and answers), for a summary without a model."""
+        sess, out = self.set.get("session"), []
+        try:
+            with open(os.path.join(PANEL, "chat.log.jsonl"), encoding="utf-8") as f:
+                rows = [json.loads(x) for x in f.readlines()[-400:] if x.strip()]
+        except (OSError, ValueError):
+            return out
+        pending = None                  # a chat's first request is logged before its session id is known
+        for r in rows:
+            if r.get("session") is None and r.get("who") == "user":
+                pending = r
+            elif r.get("session") == sess:
+                if pending:
+                    out.append(pending)
+                    pending = None
+                out.append(r)
+        return out
+
     def chatlog(self, who, text):
         with open(os.path.join(PANEL, "chat.log.jsonl"), "a", encoding="utf-8") as f:
             f.write(json.dumps({"t": time.strftime("%Y-%m-%d %H:%M:%S"), "who": who, "text": text,
@@ -1038,10 +1082,19 @@ class Bridge:
             self.sel_info, self.sel_txt = {"error": repr(e)[:100]}, self.t("no_sw")
 
     # ---- actions ----
-    def send(self, text, echo=True):
+    def send(self, text, echo=True, force=False):
         if self.run_ and self.run_.is_alive():
             self.sys(self.t("busy"))
             return
+        if echo and not force and not self.fresh() and self.set.get("session"):
+            ctx_k = int(self.set.get("last_context") or 0)
+            m = panel_steps.idle_new_chat_due(self.set.get("last_end"), ctx_k, time.time())
+            if m:                       # the cache is gone: ask before re-reading the whole chat
+                self.held = text
+                self.bubble(self.t("idle_q", m=m, k=max(1, ctx_k // 1000)),
+                            card=self.card([("idle_new", self.t("carry_btn"), "ok"),
+                                            ("idle_keep", self.t("idle_keep"), "no")]))
+                return
         if not self.exe:
             self.bubble(self.t("no_cli"), "ai err")
             return
@@ -1058,8 +1111,11 @@ class Bridge:
             ctx["job_document"] = self.job["doc"]
         if self.pro_line:
             ctx["pro"] = self.pro_line
-        if not self.set.get("session"):
+        st = self.chat_state() if self.fresh() else {}
+        if (not st) if self.fresh() else not self.set.get("session"):
             self.pro_card_due = True        # first reply of a conversation: the Pro card (when not active)
+        if st:                              # fresh chat per request: the short state, not the whole history
+            text = panel_steps.carry_block(st.get("state"), st.get("request"), st.get("reply")) + "\n\n" + text
         carry, self.carry = getattr(self, "carry", None), None
         if carry:                           # the previous chat's summary, once, instead of its whole history
             text = f"<previous_chat_summary>\n{carry}\n</previous_chat_summary>\n\n{text}"
@@ -1072,7 +1128,11 @@ class Bridge:
             self.claude = ClaudeSession(self.exe, self.q, self.set.get("effort", "medium"))
         self.run_ = self.claude
         threading.Thread(target=self.warm_worker, daemon=True).start()
-        self.claude.send(prompt, self.set.get("session"), [self.set["save_dir"]] + self.doc_dirs)
+        if self.fresh():
+            self.claude.kill()              # a new conversation per request: its context starts small every time
+            self.pending_state = None
+        self.claude.send(prompt, None if self.fresh() else self.set.get("session"),
+                         [self.set["save_dir"]] + self.doc_dirs)
         self.wstat, self.w_progress, self.np_asked, self.np_extra = None, time.time(), False, 0.0
         threading.Thread(target=self.poll_worker, args=(self.claude,), daemon=True).start()
         self.busy(True)
@@ -1357,6 +1417,15 @@ class Bridge:
                 self.send(panel_steps.CARRY_PROMPT.get(self.lang, panel_steps.CARRY_PROMPT["en"]), echo=False)
         elif flag == "keep":
             self.sys(self.t("kept"))
+        elif flag in ("idle_new", "idle_keep") and getattr(self, "held", None):
+            text, self.held = self.held, None
+            if flag == "idle_new":          # summary from the tab's own log: no model call, no cache write
+                summary = panel_steps.local_summary(self.chat_entries(), self.lang,
+                                                    (self.job or {}).get("doc") if self.job else None)
+                self.new_chat()
+                self.carry = summary
+                self.bubble(self.t("carried") + "\n\n" + summary)
+            self.send(text, force=True)
         elif flag == "folder":
             self.pick_folder()
         elif flag == "file":
@@ -1490,6 +1559,9 @@ class Bridge:
                 self.limit_shown = True
                 self.show_limit(lim)
                 return
+            p, state = panel_steps.parse_state(p)
+            if state:
+                self.pending_state = state
             show, plan, _marker = panel_steps.parse_reply(p)
             show, items = panel_steps.parse_agents(show)
             show, imgs = panel_steps.parse_images(show)
@@ -1579,8 +1651,15 @@ class Bridge:
                         f"{p.get('turns')},{u.get('input_tokens', 0)},{u.get('cache_creation_input_tokens', 0)},"
                         f"{u.get('cache_read_input_tokens', 0)},{u.get('output_tokens', 0)},{p.get('cost')},{req}\n")
             self.sess_tokens = getattr(self, "sess_tokens", 0) + agentsmod.tokens(u)
+            read = sum(int(u.get(x) or 0) for x in ("input_tokens", "cache_creation_input_tokens",
+                                                    "cache_read_input_tokens"))
+            self.set["last_end"], self.set["last_context"] = time.time(), read // max(1, int(p.get("turns") or 1))
+            self.save_settings()        # kept across tab restarts: the idle question after a pause
             k = panel_steps.new_chat_due(u, p.get("turns"), self.sess_tokens)
-            if k and p["ok"] and not getattr(self, "newchat_offered", False) and not getattr(self, "carry_ready", None):
+            if self.fresh() and p["ok"]:
+                self.save_chat_state(getattr(self, "pending_state", None))
+            if k and p["ok"] and not self.fresh() and not getattr(self, "newchat_offered", False) \
+                    and not getattr(self, "carry_ready", None):
                 self.newchat_offered = True     # once per chat; the user decides
                 self.bubble(self.t("newchat_q", k=k), card=self.card([("carry", self.t("carry_btn"), "ok"),
                                                                       ("keep", self.t("keep_btn"), "no")]))
@@ -1673,6 +1752,10 @@ class Bridge:
         self.set.pop("session", None)
         self.save_settings()
         self.sess_tokens, self.newchat_offered = 0, False
+        try:
+            os.remove(CHAT_STATE)           # a new chat starts with no carried state
+        except OSError:
+            pass
         self.el("chat").innerHTML = ""
         self.show_recent()
         self.sys(self.t("new"))

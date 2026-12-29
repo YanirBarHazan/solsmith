@@ -341,6 +341,286 @@
       ],
       "result": "{closed[], kept_unsaved[], kept_visible[]}"
     },
+    "comp": {
+      "summary": "One component of an assembly in one answer, read-only: file, fixed / floating, origin and axes, bounding box, its mates (type, other part, error) and its cylinder axes, each with a ready COMP@x,y,z reference for mate / measure. Use it instead of a script to see why a part sits wrong.",
+      "changes_model": false,
+      "args": [
+        {
+          "name": "component",
+          "kind": "path",
+          "required": true,
+          "help": "tree name ('ring-1'), name without instance ('ring') or 'sub-1/ring-1'"
+        },
+        {
+          "name": "--full",
+          "kind": "flag",
+          "help": "up to 30 cylinders, not 8"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "an assembly by full path instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{component, file, fixed, origin_mm, x_axis, y_axis, z_axis, box_mm, mates[], cylinders[]}"
+    },
+    "mate": {
+      "summary": "Add one mate between two references and check it: the mate's error code and how far each component moved. KIND: coincident | concentric | parallel | perpendicular | distance | angle | tangent | limit (with --min/--max). COMP@x,y,z = the face of COMP through that point (mm, the part's own coordinates; `comp` lists ready ones), or COMP#Feature Name (a plane / axis) Second form, by name: --type KIND --a NAME --b NAME (PL_BASE@PART-1, 'Front Plane' of the assembly, or 'selected' = what the user selected), --value mm / deg, --var: a new global that drives it.",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "kind",
+          "kind": "path",
+          "required": true,
+          "help": "coincident | concentric | parallel | perpendicular | distance | angle | tangent | limit"
+        },
+        {
+          "name": "ref_a",
+          "kind": "path",
+          "required": true,
+          "help": "COMP@x,y,z = the face of COMP through that point (mm, the part's own coordinates; `comp` lists ready ones), or COMP#Feature Name (a plane / axis)"
+        },
+        {
+          "name": "ref_b",
+          "kind": "path",
+          "required": true,
+          "help": "COMP@x,y,z = the face of COMP through that point (mm, the part's own coordinates; `comp` lists ready ones), or COMP#Feature Name (a plane / axis)"
+        },
+        {
+          "name": "--dist",
+          "kind": "option",
+          "number": true,
+          "help": "mm (distance mate)"
+        },
+        {
+          "name": "--min",
+          "kind": "option",
+          "number": true,
+          "help": "mm, limit mate"
+        },
+        {
+          "name": "--max",
+          "kind": "option",
+          "number": true,
+          "help": "mm, limit mate"
+        },
+        {
+          "name": "--align",
+          "kind": "option",
+          "choices": [
+            "aligned",
+            "anti",
+            "closest"
+          ],
+          "help": "default closest: parts stay where they are"
+        },
+        {
+          "name": "--flip",
+          "kind": "flag",
+          "help": "flip the dimension side"
+        },
+        {
+          "name": "--type",
+          "kind": "option",
+          "help": "mate type",
+          "choices": [
+            "coincident",
+            "concentric",
+            "perpendicular",
+            "parallel",
+            "tangent",
+            "distance",
+            "angle"
+          ]
+        },
+        {
+          "name": "--a",
+          "kind": "option",
+          "help": "first entity; 'selected' = the user's selected face / edge / plane (1st for --a, next for --b)"
+        },
+        {
+          "name": "--b",
+          "kind": "option",
+          "help": "second entity; 'selected' = the user's selected face / edge / plane (1st for --a, next for --b)"
+        },
+        {
+          "name": "--value",
+          "kind": "option",
+          "help": "mm or degrees",
+          "number": true
+        },
+        {
+          "name": "--var",
+          "kind": "option",
+          "help": "new global variable driving the value"
+        },
+        {
+          "name": "--name",
+          "kind": "option",
+          "help": "name for the mate"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "an assembly by full path instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{mate, kind, error, moved_mm{comp: mm}, mate_errors}; the second form: {doc, mate, type, value, global, mate_errors, rebuild_errors, saved}",
+      "named_form": {
+        "any": [
+          "--type",
+          "--a",
+          "--b"
+        ],
+        "needs": [
+          "--type",
+          "--a",
+          "--b"
+        ]
+      }
+    },
+    "move": {
+      "summary": "Move or turn one component (not fixed, not held by mates): --to puts its origin at a point, --by shifts it, --rot x|y|z:deg turns it about its own axis. Says where it ended after the rebuild (mates win). Also --rotate AXIS:DEG[@X,Y,Z] (an assembly axis), --like REF (REF's exact place), --mirror-of REF --plane x|y|z [--at MM] (where a symmetric part sits mirrored from REF), --float (float a fixed component first).",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "component",
+          "kind": "path",
+          "required": true,
+          "help": "as in comp"
+        },
+        {
+          "name": "--to",
+          "kind": "option",
+          "help": "x,y,z mm"
+        },
+        {
+          "name": "--by",
+          "kind": "option",
+          "help": "dx,dy,dz mm"
+        },
+        {
+          "name": "--rot",
+          "kind": "option",
+          "help": "x|y|z:deg about its own axis"
+        },
+        {
+          "name": "--rotate",
+          "kind": "option",
+          "help": "AXIS:DEG, about its own origin or @X,Y,Z"
+        },
+        {
+          "name": "--like",
+          "kind": "option",
+          "help": "another component: take its position and orientation"
+        },
+        {
+          "name": "--mirror-of",
+          "kind": "option",
+          "help": "another component: sit where it would mirrored about --plane"
+        },
+        {
+          "name": "--plane",
+          "kind": "option",
+          "choices": [
+            "x",
+            "y",
+            "z"
+          ],
+          "help": "normal of the mirror plane (x = the YZ plane)"
+        },
+        {
+          "name": "--at",
+          "kind": "option",
+          "number": true,
+          "help": "mirror plane offset mm along its normal (default 0)"
+        },
+        {
+          "name": "--float",
+          "kind": "flag",
+          "help": "a fixed component is floated first (else refused)"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "an assembly by full path instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{component, origin_mm, held_back_mm?, note?}; the second form: {doc, component, from_mm, to_mm, mates, held_back_by_mates_mm?, wanted_mm?, rebuild_errors, saved}"
+    },
+    "measure": {
+      "summary": "Distance and angle between two references (Tools > Measure), read-only. COMP@x,y,z = the face of COMP through that point (mm, the part's own coordinates; `comp` lists ready ones), or COMP#Feature Name (a plane / axis) Second form, by name: --a NAME [--b NAME] (components, planes, axes, points); --bbox: their bounding boxes in assembly mm; --interference: the volume two components share.",
+      "changes_model": false,
+      "args": [
+        {
+          "name": "ref_a",
+          "kind": "path",
+          "required": true,
+          "help": "COMP@x,y,z = the face of COMP through that point (mm, the part's own coordinates; `comp` lists ready ones), or COMP#Feature Name (a plane / axis)"
+        },
+        {
+          "name": "ref_b",
+          "kind": "path",
+          "required": true,
+          "help": "COMP@x,y,z = the face of COMP through that point (mm, the part's own coordinates; `comp` lists ready ones), or COMP#Feature Name (a plane / axis)"
+        },
+        {
+          "name": "--a",
+          "kind": "option",
+          "help": "first entity name"
+        },
+        {
+          "name": "--b",
+          "kind": "option",
+          "help": "second entity name (optional with --bbox)"
+        },
+        {
+          "name": "--bbox",
+          "kind": "flag",
+          "help": "bounding box (min, max, size mm) of --a and --b"
+        },
+        {
+          "name": "--interference",
+          "kind": "flag",
+          "help": "interference volume between components --a and --b"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "an assembly by full path instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{distance_mm, normal_distance_mm, center_distance_mm, angle_deg, parallel, perpendicular}; the second form: {a, b, distance_mm, normal_distance_mm, center_distance_mm, angle_deg, note} | {bbox_a, bbox_b} | {interference_mm3, interfere}",
+      "named_form": {
+        "any": [
+          "--a",
+          "--b",
+          "--bbox",
+          "--interference"
+        ],
+        "needs": [
+          "--a"
+        ]
+      }
+    },
+    "unmate": {
+      "summary": "Delete one mate by name (comp lists the mates of a component).",
+      "changes_model": true,
+      "args": [
+        {
+          "name": "mate",
+          "kind": "path",
+          "required": true,
+          "help": "the mate's name, e.g. Concentric3"
+        },
+        {
+          "name": "--doc",
+          "kind": "option",
+          "help": "an assembly by full path instead of the active one (opened hidden)"
+        }
+      ],
+      "result": "{deleted, mate_errors}"
+    },
     "components": {
       "summary": "Components of an assembly grouped by file and configuration (= BOM counts) with how they are held (fixed / mated / floating / patterned / suppressed / hidden). Read-only.",
       "changes_model": false,
@@ -369,39 +649,6 @@
         }
       ],
       "result": "{doc, mass_kg, volume_mm3, area_mm2, density_kg_m3, center_of_mass_mm, material | parts_without_material, warning}"
-    },
-    "measure": {
-      "summary": "Minimum distance (and angle) between two named entities: components (PART-1, SUB-1/PART-2), planes, axes, points (PL_BASE@PART-1). Clearance between two components; 0 = they touch or overlap. --bbox: bounding box of --a (and --b) in assembly mm; --interference: interference volume between components --a and --b. Read-only.",
-      "changes_model": false,
-      "args": [
-        {
-          "name": "--a",
-          "kind": "option",
-          "help": "first entity name",
-          "required": true
-        },
-        {
-          "name": "--b",
-          "kind": "option",
-          "help": "second entity name (optional with --bbox)"
-        },
-        {
-          "name": "--bbox",
-          "kind": "flag",
-          "help": "bounding box (min, max, size mm) of --a and --b"
-        },
-        {
-          "name": "--interference",
-          "kind": "flag",
-          "help": "interference volume between components --a and --b"
-        },
-        {
-          "name": "--doc",
-          "kind": "option",
-          "help": "full path of another open or closed document instead of the active one (opened hidden)"
-        }
-      ],
-      "result": "{a, b, distance_mm, normal_distance_mm, center_distance_mm, angle_deg, note} | {bbox_a, bbox_b} | {interference_mm3, interfere}"
     },
     "verify": {
       "summary": "Check a part or assembly: rebuild (timed), rebuild errors, bodies, bounding box, volume, mass, material, sketches not fully defined; optional expected values KEY=VALUE (mass_kg, volume_mm3, x, y, z, bodies) within --tol percent.",
@@ -621,76 +868,6 @@
         }
       ],
       "result": "{doc, component, file, config, fixed, held, rebuild_errors, saved}"
-    },
-    "mate": {
-      "summary": "Add a mate between two named entities (planes, axes, points: PL_BASE@PART-1, AX_HOLE@PART-2, 'Front Plane' of the assembly). distance (mm) / angle (deg) need --value; --var drives it by a new global variable.",
-      "changes_model": true,
-      "args": [
-        {
-          "name": "--type",
-          "kind": "option",
-          "help": "mate type",
-          "required": true,
-          "choices": [
-            "coincident",
-            "concentric",
-            "perpendicular",
-            "parallel",
-            "tangent",
-            "distance",
-            "angle"
-          ]
-        },
-        {
-          "name": "--a",
-          "kind": "option",
-          "help": "first entity; 'selected' = the user's selected face / edge / plane (1st for --a, next for --b)",
-          "required": true
-        },
-        {
-          "name": "--b",
-          "kind": "option",
-          "help": "second entity; 'selected' = the user's selected face / edge / plane (1st for --a, next for --b)",
-          "required": true
-        },
-        {
-          "name": "--value",
-          "kind": "option",
-          "help": "mm or degrees",
-          "number": true
-        },
-        {
-          "name": "--align",
-          "kind": "option",
-          "help": "alignment",
-          "choices": [
-            "aligned",
-            "anti",
-            "closest"
-          ]
-        },
-        {
-          "name": "--flip",
-          "kind": "flag",
-          "help": "flip the dimension side"
-        },
-        {
-          "name": "--var",
-          "kind": "option",
-          "help": "new global variable driving the value"
-        },
-        {
-          "name": "--name",
-          "kind": "option",
-          "help": "name for the mate"
-        },
-        {
-          "name": "--doc",
-          "kind": "option",
-          "help": "full path of another open or closed document instead of the active one (opened hidden)"
-        }
-      ],
-      "result": "{doc, mate, type, value, global, mate_errors, rebuild_errors, saved}"
     },
     "replace_component": {
       "summary": "Replace a component's file (one instance, or --all of them); mates re-attached where SolidWorks can; new mate errors listed.",
@@ -1294,70 +1471,6 @@
         }
       ],
       "result": "{doc, view, assembly, inserted, boms[{rows, matches_assembly, differs}], balloons, ok, saved}"
-    },
-    "move": {
-      "summary": "Move or turn one assembly component in one call: --by DX,DY,DZ, --to X,Y,Z (its origin, mm), --rotate AXIS:DEG[@X,Y,Z] (axis x|y|z or a direction), --like REF (REF's exact position and orientation), --mirror-of REF --plane x|y|z [--at MM] (where a symmetric part sits mirrored from REF). Applied in that order: like / mirror-of, rotate, to, by. Mates are solved after: held_back_by_mates_mm says they pulled it back.",
-      "changes_model": true,
-      "args": [
-        {
-          "name": "component",
-          "kind": "text",
-          "required": true,
-          "help": "component name (PART-1, SUB-1/PART-2) or a pattern matching one"
-        },
-        {
-          "name": "--by",
-          "kind": "option",
-          "help": "DX,DY,DZ mm in assembly coordinates"
-        },
-        {
-          "name": "--to",
-          "kind": "option",
-          "help": "X,Y,Z mm: where its origin goes"
-        },
-        {
-          "name": "--rotate",
-          "kind": "option",
-          "help": "AXIS:DEG, about its own origin or @X,Y,Z"
-        },
-        {
-          "name": "--like",
-          "kind": "option",
-          "help": "another component: take its position and orientation"
-        },
-        {
-          "name": "--mirror-of",
-          "kind": "option",
-          "help": "another component: sit where it would mirrored about --plane"
-        },
-        {
-          "name": "--plane",
-          "kind": "option",
-          "choices": [
-            "x",
-            "y",
-            "z"
-          ],
-          "help": "normal of the mirror plane (x = the YZ plane)"
-        },
-        {
-          "name": "--at",
-          "kind": "option",
-          "number": true,
-          "help": "mirror plane offset mm along its normal (default 0)"
-        },
-        {
-          "name": "--float",
-          "kind": "flag",
-          "help": "a fixed component is floated first (else refused)"
-        },
-        {
-          "name": "--doc",
-          "kind": "option",
-          "help": "full path of another open or closed document instead of the active one (opened hidden)"
-        }
-      ],
-      "result": "{doc, component, from_mm, to_mm, mates, held_back_by_mates_mm?, wanted_mm?, rebuild_errors, saved}"
     },
     "table": {
       "summary": "Drawing tables (general / BOM / revision) in one call: no arguments lists them (id, sheet, view, size, first rows; --show every cell); --rows FILE fills one from pasted rows (tab separated as copied from Excel or the chat; rows added / deleted to fit, from --start row); R,C=TEXT sets cells (0-based); --row-height MM evens the rows; --new top-right|top-left|bottom-right|bottom-left [--cols N] inserts a general table on the current sheet. Pick the table with --table ID or --selected. `swx table --rows -` reads the rows from stdin.",

@@ -67,7 +67,10 @@ def test_run_inline_code_becomes_a_file_in_logs(tmp_path, monkeypatch):
     args = swx.inline_args("run", ["-c", "result = doc.GetTitle()", "--timeout", "30"])
     assert args[1:] == ["--timeout", "30"] and args[0].endswith(".py") and os.path.dirname(args[0]) == str(tmp_path)
     assert open(args[0], encoding="utf-8").read() == "result = doc.GetTitle()"
-    args = swx.inline_args("run", ["-"], stdin=io.StringIO("print('שלום')\n"))
+    monkeypatch.setattr(swx, "PANEL", str(tmp_path))        # no settings.json: scripts/ of the current folder
+    monkeypatch.chdir(tmp_path)
+    args = swx.inline_args("run", ["-", "--name", "hi"], stdin=io.StringIO("print('שלום')\n"))
+    assert args == [str(tmp_path / "scripts" / "hi.py")]
     assert open(args[0], encoding="utf-8").read() == "print('שלום')\n"
     rows = swx.inline_args("table", ["--table", "2", "--rows", "-"], stdin=io.StringIO("A\tB\n"))
     assert rows[:3] == ["--table", "2", "--rows"] and open(rows[3], encoding="utf-8").read() == "A\tB\n"
@@ -99,8 +102,49 @@ def test_help_gives_signatures_not_the_module():
 def test_swx_main_prints_one_short_answer(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("SWX_LOG_DIR", str(tmp_path))
     monkeypatch.setattr(swx, "call", lambda cmd, args: {"ok": True, "s": 0.2, "printed": "z" * 5000,
-                                                        "result": {"moved": True}})
+                                                        "result": {"rows": "r" * 9000}})
+    trim = swx.trim_printed
+    monkeypatch.setattr(swx, "trim_printed", lambda t, full=False: trim(t, full, keep=str(tmp_path / "last_run.txt")))
     monkeypatch.setattr(swx, "bind_job", lambda cmd, args: args)
     assert swx.main(["swx.py", "run", "-c", "print(1)"]) == 0
     out = capsys.readouterr().out
-    assert len(out) < 1800 and "more characters:" in out and out.rstrip().endswith("[ok 0.2 s]")
+    assert len(out) < 2300 + swx.SHORT_MAX + 300 and "chars cut" in out and "more characters:" in out and out.rstrip().endswith("[ok 0.2 s]")
+
+
+def test_every_worker_and_mcp_function_is_defined_once():
+    """A merge left two move / mate / measure in the worker: Python silently keeps the last one."""
+    import ast
+    import collections
+    here = os.path.dirname(swx.__file__)
+    for rel in ("swpanel_worker.py", "swtools.py", "swx.py", "asmtools.py", os.path.join("..", "mcp", "server.py")):
+        with open(os.path.join(here, rel), encoding="utf-8") as f:
+            tree = ast.parse(f.read())
+        for scope in [tree] + [n for n in tree.body if isinstance(n, ast.ClassDef)]:
+            names = collections.Counter(n.name for n in scope.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)))
+            assert not [k for k, v in names.items() if v > 1], rel
+
+
+def test_move_mate_measure_go_to_the_right_code(monkeypatch):
+    """By position: the live-tested asmtools version. By name, or with the extra options: swtools."""
+    import sys
+    import types
+    asmtools = types.ModuleType("asmtools")
+    asmtools.parse_xyz = lambda t: [float(v) for v in t.split(",")]
+    asmtools.move_component = asmtools.add_mate = asmtools.measure = None
+    monkeypatch.setitem(sys.modules, "asmtools", asmtools)
+    monkeypatch.setitem(sys.modules, "pythoncom", types.SimpleNamespace(CoInitialize=lambda: None))
+    monkeypatch.setitem(sys.modules, "swcad", types.SimpleNamespace(PartBuilder=object))
+    monkeypatch.delitem(sys.modules, "swpanel_worker", raising=False)
+    import swpanel_worker as wk
+    w, went = wk.Worker.__new__(wk.Worker), []
+    w.sw = None
+    monkeypatch.setattr(w, "_asm", lambda args, cmd: (None, args), raising=False)
+    for mod, names in ((asmtools, ("move_component", "add_mate", "measure")), (wk.swtools, ("move", "mate", "measure"))):
+        for n in names:
+            monkeypatch.setattr(mod, n, lambda *a, _m=mod.__name__, **k: went.append(_m))
+    for cmd, args in (("move", ["P-1", "--by", "0,0,5", "--rot", "z:15"]), ("mate", ["concentric", "a@0,0,0", "b#X"]),
+                      ("measure", ["a@0,0,0", "b@0,0,0"]), ("move", ["P-1", "--like", "P-2"]),
+                      ("mate", ["--type", "concentric", "--a", "selected", "--b", "AX@P-2"]),
+                      ("measure", ["--a", "P-1", "--bbox"])):
+        getattr(w, cmd)(args)
+    assert went == ["asmtools"] * 3 + ["swtools"] * 3

@@ -7,10 +7,15 @@
     python swx.py save [--doc PATH]
     python swx.py snapshot [--doc PATH] [--out X.png] [--view iso|front|top|right]
     python swx.py run my_script.py [--background] [--timeout S]
-    python swx.py run -c "print(doc.GetTitle())"   a script inline: no file to write first
-    python swx.py run - <<'EOF' ... EOF     the script from stdin (a heredoc); kept in logs/ for a re-run
+    python swx.py run - --name NAME <<'PY'   the script on stdin: saved as <save folder>/scripts/NAME.py and run
+    python swx.py run -c "print(doc.GetTitle())"   a one-line script inline
     python swx.py help [MODULE[.FUNCTION]]  signatures + first doc line of a library module (no need to Read it)
     python swx.py asm_check [--interference] [--motion DRIVER:FOLLOWER=RATIO,...] [--travel PART:AXIS:MIN:MAX] [--full] [--doc PATH]   held, mate errors, motion, travel
+    python swx.py comp NAME [--full] [--doc PATH]          one component: origin, axes, box, mates, cylinder axes
+    python swx.py mate KIND COMP@x,y,z COMP#Plane [--dist MM] [--align aligned|anti|closest] [--flip]   one mate, checked
+    python swx.py move NAME --to x,y,z | --by dx,dy,dz [--rot z:90]   move / turn a free component
+    python swx.py measure COMP@x,y,z COMP@x,y,z          distance / angle
+    python swx.py unmate MATE_NAME                       delete one mate
     python swx.py gate --plan PLAN.json [--only NAME] [--lang he|en]   acceptance gate of a build plan (no tokens)
     python swx.py release_check [--quick] [--props A,B] [--out DIR] [--lang he|en] [--doc PATH]   pre-release card
     python swx.py bom [--out FILE.xlsx] [--props A,B] [--lang he|en] [--doc PATH]   BOM of an assembly to Excel
@@ -45,9 +50,8 @@
     python swx.py add_view projected|section|detail|model [--of VIEW] [--at X,Y] [--orientation *Isometric] [--scale 2:1]
     python swx.py dimension_view [--view VIEW] [--no-tidy]   model dimensions into views, tidied
     python swx.py hole M6 --at X,Y,Z[;X,Y,Z] [--type clearance|tap|drill] [--depth MM --var V]   Hole Wizard holes
-    python swx.py move PART-1 [--by DX,DY,DZ] [--to X,Y,Z] [--rotate z:90[@X,Y,Z]] [--like REF] [--mirror-of REF --plane x|y|z [--at MM]]
+    python swx.py move PART-1 --rotate z:90[@X,Y,Z] | --like REF | --mirror-of REF --plane x|y|z [--at MM] [--float]   with --to / --by
     python swx.py measure --a PART-1 [--b PART-2] --bbox | --interference   bounding boxes / interference volume
-    python swx.py mate --type concentric --a selected --b AX_C@PART-2   the user's selection as an entity
     python swx.py table [--show] | [--table ID|--selected] [--rows FILE|-] [--start 1] [R,C=TEXT ...] [--row-height MM] | --new top-right
     python swx.py display_state [--add N|--activate N] [--show A,B --others hide|transparent] [--component SUB-1 --use STATE]
     python swx.py status            what runs now, for how long, its last step (answers at once, also while busy)
@@ -59,9 +63,9 @@ A `run` is stopped by `cancel`, by its timeout (default 600 s) or when this clie
 process): the worker notices the closed connection. Its result then says `stopped` and what the script left.
 The commands and their arguments: contracts/worker_commands.json (checked here before sending).
 SWX_PRIORITY=low (set by the tab for its background agents): the worker serves the user's waiting commands first.
-Prints JSON; exit code 1 when the command failed. An answer longer than SHORT_MAX characters is cut to its head
-and a pointer to the whole of it in logs/ (the working folder's): one line to read, not 10 k of tool output in the
-conversation - Read / Grep that file when the detail is needed.
+Prints JSON; exit code 1 when the command failed. A script's own print() output is cut to its head and tail
+(whole text in last_run.txt); any other answer longer than SHORT_MAX characters is cut to its head and a pointer to
+the whole of it in logs/ (the working folder's). --full shows all.
 """
 import json
 import os
@@ -73,7 +77,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import contract  # noqa: E402
 
 PANEL = os.path.join(os.path.expanduser("~"), ".solidworks-api", "swpanel")
-SHORT_MAX = 1500       # characters of an answer printed; the rest goes to logs/ (SWX_SHORT=0: print all)
+SHORT_MAX = 4000       # characters of an answer printed (a large assembly's card fits); the rest goes to logs/
 BUSY_WAIT = 90          # seconds a busy worker may keep a caller waiting before it counts as not running
 START_WAIT = 60         # a cold worker connects to SolidWorks and loads the type library: often more than 25 s
 
@@ -196,6 +200,53 @@ def bind_job(cmd, args, environ=None):
     return list(args) + ["--doc", path]
 
 
+PRINT_HEAD, PRINT_TAIL = 600, 1400      # chars of a script's own output shown; the rest goes to last_run.txt
+
+
+def trim_printed(text, full=False, keep=os.path.join(PANEL, "last_run.txt")):
+    """A script's print() output, short: every char shown here is re-read by every later step of the chat (the
+    logs: up to 6000 chars per run). Head and tail are shown, the whole text is kept in last_run.txt."""
+    text = (text or "").rstrip()
+    if full or len(text) <= PRINT_HEAD + PRINT_TAIL + 200:
+        return text
+    try:
+        os.makedirs(os.path.dirname(keep), exist_ok=True)
+        with open(keep, "w", encoding="utf-8") as f:
+            f.write(text)
+        where = f"whole output: {keep}"
+    except OSError:
+        where = "rerun with --full for all of it"
+    cut = len(text) - PRINT_HEAD - PRINT_TAIL
+    return f"{text[:PRINT_HEAD]}\n[... {cut} chars cut - {where}; Grep it for one value]\n{text[-PRINT_TAIL:]}"
+
+
+def script_from_stdin(argv, stdin=None, folder=None):
+    """`swx.py run - [--name NAME] <<'PY' ... PY`: the script comes on stdin, is saved under
+    <save folder>/scripts/NAME.py (kept: Edit it for the next try) and that path is run. Saves the separate
+    Write step before each run - one round trip of the whole chat less."""
+    argv = list(argv)
+    name = "snippet"
+    if "--name" in argv:
+        i = argv.index("--name")
+        name = argv[i + 1] if i + 1 < len(argv) else name
+        del argv[i:i + 2]
+    name = "".join(ch for ch in name if ch.isalnum() or ch in "-_")[:60] or "snippet"
+    src = (stdin or sys.stdin).read()
+    if folder is None:
+        try:
+            with open(os.path.join(PANEL, "settings.json"), encoding="utf-8") as f:
+                base = json.load(f).get("save_dir")
+        except (OSError, ValueError):
+            base = None
+        folder = os.path.join(base or os.getcwd(), "scripts")
+    os.makedirs(folder, exist_ok=True)
+    path = os.path.join(folder, name + ".py")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(src)
+    argv[argv.index("-")] = path
+    return argv
+
+
 def _no_worker_hint():
     st = sw_state()
     return SW_HINT[st] if st in SW_HINT else "the Claude tab starts it (or run swpanel_worker.py)"
@@ -280,7 +331,7 @@ def inline_args(cmd, args, stdin=None):
             i = args.index("-c")
             args[i:i + 2] = [stdin_file("run", args[i + 1], ".py")]
         elif "-" in args:
-            args[args.index("-")] = stdin_file("run", rd(), ".py")
+            args = script_from_stdin(args, stdin)       # kept under its --name in <save folder>/scripts
     for opt in ("--rows",):
         if opt in args[:-1] and args[args.index(opt) + 1] == "-":
             args[args.index(opt) + 1] = stdin_file(cmd, rd(), ".txt")
@@ -361,15 +412,16 @@ def main(argv):
         print(help_text(argv[2] if len(argv) > 2 else ""))
         return 0
     args = inline_args(cmd, argv[2:])
+    if cmd == "run":
+        args = [a for a in args if a != "--full"]       # display only: the whole print() output here
     r = call(cmd, bind_job(cmd, args))
-    text = (r.get("printed") or "").rstrip()
+    full = "--full" in argv or os.environ.get("SWX_SHORT") == "0"
+    if r.get("printed"):
+        print(trim_printed(r["printed"], full))
     if r.get("result") is not None or not r.get("ok"):
         import brief
-        res = brief.dumps(r.get("result"), 10 ** 6 if "--full" in argv else brief.LIST_MAX)
-        text = f"{text}\n{res}" if text else res
-    limit = 0 if "--full" in argv or os.environ.get("SWX_SHORT") == "0" else SHORT_MAX
-    if text:
-        print(shorten(text, limit, cmd))
+        res = brief.dumps(r.get("result"), 10 ** 6 if full else brief.LIST_MAX)
+        print(shorten(res, 0 if full else SHORT_MAX, cmd))
     print(f"[{'ok' if r.get('ok') else 'FAILED'} {r.get('s', 0)} s]")
     return 0 if r.get("ok") else 1
 

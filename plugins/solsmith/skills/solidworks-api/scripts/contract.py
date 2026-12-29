@@ -27,6 +27,12 @@ def check(cmd, args):
     flags = {s["name"] for s in specs if s["kind"] == "flag"}
     options = {s["name"]: s for s in specs if s["kind"] == "option"}
     positional = [s for s in specs if s["kind"] not in ("flag", "option")]
+    named = COMMANDS[cmd].get("named_form")          # mate / measure: by position, or by --a NAME --b NAME
+    if named and any(a in named["any"] for a in args or []):
+        positional = []
+        for n in named["needs"]:
+            if n not in args:
+                raise ContractError(f"{cmd}: needs {n}")
     rest, i = [], 0
     args = list(args or [])
     while i < len(args):

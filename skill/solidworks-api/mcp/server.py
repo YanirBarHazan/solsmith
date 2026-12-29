@@ -45,7 +45,8 @@ TOOL_FOR = {"ping": "solidworks_status", "card": "model_card", "info": "model_in
             "pattern_components": "pattern_components", "mirror_components": "mirror_components",
             "sweep": "sweep_global", "add_view": "add_drawing_view", "dimension_view": "dimension_drawing_view",
             "hole": "add_hole", "move": "move_component", "table": "drawing_table",
-            "display_state": "display_states"}
+            "display_state": "display_states",
+            "comp": "component_info", "unmate": "delete_mate"}
 
 INSTRUCTIONS = """You drive the user's running SolidWorks as a senior mechanical engineer would.
 Before any design work call engineering_guide("index") once and follow it. The rules that matter most:
@@ -202,6 +203,51 @@ def acceptance_gate(plan: str, only: str | None = None, lang: Literal["he", "en"
     return _call("gate", ["--plan", plan] + (["--only", only] if only else []) + ["--lang", lang])
 
 
+@server.tool(name="component_info", annotations=READ, description=contract.COMMANDS["comp"]["summary"])
+def component_info(component: str, full: bool = False, doc: str | None = None) -> str:
+    return _call("comp", [component] + (["--full"] if full else []) + (["--doc", doc] if doc else []))
+
+
+@server.tool(name="add_mate", annotations=CHANGE, description=contract.COMMANDS["mate"]["summary"])
+def add_mate(kind: str, ref_a: str, ref_b: str, dist_mm: float | None = None, align: str | None = None,
+             flip: bool = False, min_mm: float | None = None, max_mm: float | None = None, by_name: bool = False,
+             value: float | None = None, var: str | None = None, name: str | None = None,
+             doc: str | None = None) -> str:
+    if by_name:                 # ref_a / ref_b are entity names (PL_BASE@PART-1, Front Plane) or "selected"
+        v = value if value is not None else dist_mm
+        return _call("mate", ["--type", kind, "--a", ref_a, "--b", ref_b]
+                     + _opts((("--value", v), ("--align", align), ("--flip", flip), ("--var", var), ("--name", name)))
+                     + _d(doc))
+    return _call("mate", [kind, ref_a, ref_b] + (["--dist", str(dist_mm)] if dist_mm is not None else [])
+                 + (["--align", align] if align else []) + (["--flip"] if flip else [])
+                 + (["--min", str(min_mm), "--max", str(max_mm)] if min_mm is not None and max_mm is not None else [])
+                 + (["--doc", doc] if doc else []))
+
+
+@server.tool(name="move_component", annotations=CHANGE, description=contract.COMMANDS["move"]["summary"])
+def move_component(component: str, to: str | None = None, by: str | None = None, rot: str | None = None,
+                   rotate: str | None = None, like: str | None = None, mirror_of: str | None = None,
+                   plane: Literal["x", "y", "z"] | None = None, at_mm: float | None = None, float_fixed: bool = False,
+                   doc: str | None = None) -> str:
+    return _call("move", [component] + _opts((("--to", to), ("--by", by), ("--rot", rot), ("--rotate", rotate),
+                                              ("--like", like), ("--mirror-of", mirror_of), ("--plane", plane),
+                                              ("--at", at_mm), ("--float", float_fixed))) + _d(doc))
+
+
+@server.tool(name="measure", annotations=READ, description=contract.COMMANDS["measure"]["summary"])
+def measure(ref_a: str, ref_b: str | None = None, by_name: bool = False, bbox: bool = False,
+            interference: bool = False, doc: str | None = None) -> str:
+    if by_name or bbox or interference or not ref_b:     # entity names instead of COMP@x,y,z references
+        return _call("measure", ["--a", ref_a] + _opts((("--b", ref_b), ("--bbox", bbox),
+                                                        ("--interference", interference))) + _d(doc))
+    return _call("measure", [ref_a, ref_b] + (["--doc", doc] if doc else []))
+
+
+@server.tool(name="delete_mate", annotations=CHANGE, description=contract.COMMANDS["unmate"]["summary"])
+def delete_mate(mate: str, doc: str | None = None) -> str:
+    return _call("unmate", [mate] + (["--doc", doc] if doc else []))
+
+
 @server.tool(name="release_check", annotations=READ, description=contract.COMMANDS["release_check"]["summary"])
 def release_check(quick: bool = False, props: str | None = None, out_dir: str | None = None,
                   lang: Literal["he", "en"] = "en", doc: str | None = None) -> str:
@@ -262,11 +308,6 @@ def mass_properties(doc: str | None = None) -> str:
     return _call("mass", _d(doc))
 
 
-@server.tool(name="measure", annotations=READ, description=_desc("measure"))
-def measure(a: str, b: str, doc: str | None = None) -> str:
-    return _call("measure", ["--a", a, "--b", b] + _d(doc))
-
-
 @server.tool(name="verify_model", annotations=READ, description=_desc("verify"))
 def verify_model(expect: dict[str, float] | None = None, tol_percent: float = 1.0, doc: str | None = None) -> str:
     return _call("verify", [f"{k}={v}" for k, v in (expect or {}).items()] + ["--tol", str(tol_percent)] + _d(doc))
@@ -319,15 +360,6 @@ def insert_component(file: str, at_mm: list[float] | None = None, config: str | 
                      doc: str | None = None) -> str:
     return _call("insert_component", [file] + (["--at", ",".join(str(v) for v in at_mm)] if at_mm else [])
                  + (["--config", config] if config else []) + (["--fix"] if fix else []) + _d(doc))
-
-
-@server.tool(name="add_mate", annotations=CHANGE, description=_desc("mate"))
-def add_mate(type: Literal["coincident", "concentric", "perpendicular", "parallel", "tangent", "distance", "angle"],
-             a: str, b: str, value: float | None = None, align: Literal["aligned", "anti", "closest"] | None = None,
-             flip: bool = False, var: str | None = None, name: str | None = None, doc: str | None = None) -> str:
-    return _call("mate", ["--type", type, "--a", a, "--b", b] + (["--value", str(value)] if value is not None else [])
-                 + (["--align", align] if align else []) + (["--flip"] if flip else [])
-                 + (["--var", var] if var else []) + (["--name", name] if name else []) + _d(doc))
 
 
 @server.tool(name="replace_component", annotations=CHANGE, description=_desc("replace_component"))
@@ -460,16 +492,6 @@ def _opts(pairs):
         if v is not None and v is not False:
             a += [flag] if v is True else [flag, str(v)]
     return a
-
-
-@server.tool(name="move_component", annotations=CHANGE, description=_desc("move"))
-def move_component(component: str, by_mm: str | None = None, to_mm: str | None = None, rotate: str | None = None,
-                   like: str | None = None, mirror_of: str | None = None,
-                   plane: Literal["x", "y", "z"] | None = None, at_mm: float | None = None, float_fixed: bool = False,
-                   doc: str | None = None) -> str:
-    return _call("move", [component] + _opts((("--by", by_mm), ("--to", to_mm), ("--rotate", rotate),
-                                              ("--like", like), ("--mirror-of", mirror_of), ("--plane", plane),
-                                              ("--at", at_mm), ("--float", float_fixed))) + _d(doc))
 
 
 @server.tool(name="drawing_table", annotations=CHANGE, description=_desc("table"))
