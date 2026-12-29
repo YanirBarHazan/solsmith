@@ -54,7 +54,10 @@ looking at their own document in SolidWorks. Nobody answers questions while you 
   `[[NEED]] Pro feature - not available without Pro`. With `PRO: active` read {SKILL}\pro\PRO.md first.
 
 ## Your budget
-You are stopped at about 60 tool calls or 1.2M tokens, and every call re-reads all of this conversation. When the
+You are stopped at about 60 tool calls or 1.2M tokens, and every call re-reads all of this conversation. If your
+task is not finished then, a fresh agent goes on from your files without seeing this conversation: finish and save
+one piece (a part, a sheet) before you start the next, and say in one line what is finished. Look at each picture
+once, after the numbers pass: a picture stays in the conversation and is read again on every call. When the
 same step fails twice, stop trying variants: look it up (`learned.py find`), and if that does not help, end with
 `[[NEED]] <what failed, the error line, what you tried>` - the main Claude fixes it once for everyone. When a
 different way worked, record it in one line (`learned.py add`).
@@ -74,7 +77,8 @@ nothing outside the save folder, the skill folder and the scratch folder, unless
 
 ## Shell (a refused command costs a round trip)
 Read / Grep / Glob for files. A new script is written and run in one call: `python "{SWX}" run -
---name AGENTNAME_STEP --background <<'PY'` ... `PY` (Write + run if Bash refuses it); Edit to fix it. Never
+--name AGENTNAME_STEP --background <<'PY'` ... `PY` (Write + run if Bash refuses it, and always when the script has
+a dict or an f-string with quotes inside `{ }`: Bash refuses those); Edit to fix it. Never
 `cat > file <<EOF`, `sed -i` or `cd`. Print only the values you check. Full paths,
 one command per Bash call, no `ENV=...` prefixes. `sw`, `doc` and what they return in a `run` script are smart
 objects: call API methods directly, no T() needed.

@@ -181,6 +181,21 @@ def trim_printed(text, full=False, keep=os.path.join(PANEL, "last_run.txt")):
     return f"{text[:PRINT_HEAD]}\n[... {cut} chars cut - {where}; Grep it for one value]\n{text[-PRINT_TAIL:]}"
 
 
+def read_stdin(stdin=None):
+    """The text on stdin. A heredoc is UTF-8 whatever the console code page is: read as cp1255 (Hebrew Windows),
+    Hebrew names in a script came out wrong or stopped it before it ran (2026-12: 23 runs in one week)."""
+    stdin = stdin or sys.stdin
+    raw = getattr(stdin, "buffer", None)
+    if raw is None:                      # a text stream (tests)
+        return stdin.read()
+    data = raw.read()
+    try:
+        text = data.decode("utf-8-sig")
+    except UnicodeDecodeError:           # not UTF-8 after all: the console's own code page
+        text = data.decode(stdin.encoding or "utf-8", "replace")
+    return text.replace("\r\n", "\n")
+
+
 def script_from_stdin(argv, stdin=None, folder=None):
     """`swx.py run - [--name NAME] <<'PY' ... PY`: the script comes on stdin, is saved under
     <save folder>/scripts/NAME.py (kept: Edit it for the next try) and that path is run. Saves the separate
@@ -192,7 +207,7 @@ def script_from_stdin(argv, stdin=None, folder=None):
         name = argv[i + 1] if i + 1 < len(argv) else name
         del argv[i:i + 2]
     name = "".join(ch for ch in name if ch.isalnum() or ch in "-_")[:60] or "snippet"
-    src = (stdin or sys.stdin).read()
+    src = read_stdin(stdin)
     if folder is None:
         try:
             with open(os.path.join(PANEL, "settings.json"), encoding="utf-8") as f:
