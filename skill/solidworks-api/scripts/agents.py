@@ -489,7 +489,8 @@ ASSEMBLY = re.compile(r"\.sldasm|\bassembl|\bmate", re.I)
 def pick_model(task, model, default):
     """The model an agent runs on. A task that builds parts from recipes and assembles nothing gets haiku when the
     plan names none (2026-12-10 vise: the plan said 'recipe', the agent lines named no model, and both agents ran
-    on the default - the same tokens at about 3x the price). An explicit `model:` always wins."""
+    on the default - the same tokens at a far higher price: 2026-12-30 sonnet $2 / $10 per million in / out, haiku $0.1 / $0.5
+    while its context stays under 100k tokens, 5x that above). An explicit `model:` always wins."""
     if model:
         return model
     if RECIPE_ONLY.search(task or "") and not ASSEMBLY.search(task or ""):

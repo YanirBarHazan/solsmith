@@ -17,6 +17,7 @@ import html as htmlmod
 import json
 import os
 import queue
+import re
 import shutil
 import struct
 import subprocess
@@ -29,6 +30,8 @@ import panel_steps  # noqa: E402
 import policy  # noqa: E402
 import updater  # noqa: E402
 import agents as agentsmod  # noqa: E402
+import libmap  # noqa: E402
+import usagelog  # noqa: E402
 
 PANEL = os.path.join(os.path.expanduser("~"), ".solidworks-api", "swpanel")
 AGENT = os.path.join(PANEL, "agent")              # fixed cwd: Claude Code stores conversations per folder
@@ -55,6 +58,9 @@ ALLOWED_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "Skill", "TodoWrite", 
                  "Bash(uniq:*)", "Bash(cat:*)", "Bash(echo:*)", "Bash(stat:*)", "Bash(file:*)", "Bash(findstr:*)"]
 NO_PROGRESS_S = 600      # a request with no step, no text and no script progress this long: "still working?"
 STUCK_S = 1800           # ... and this long: stopped (the logs: one request ran 4.4 hours and failed)
+NOT_RUN = re.compile(r'ran\\*"\s*:\s*false')     # scriptcheck refused the script: SolidWorks was not touched
+PREFETCH_S = 6.0         # the model card read while Claude Code starts: a slower document is left to Claude
+CARD_MAX, INFO_MAX = 4000, 2000    # characters of the card / the selection sent with the request
 MAX_DOC_DIRS = 6         # folders of bound documents Claude may read in one session (besides the save folder)
 TXT = {                      # every line the tab itself shows; panel.html holds the static labels (same keys)
     "he": {
@@ -454,13 +460,34 @@ def claude_env():
     return env
 
 
+def rule_path(path):
+    """An absolute path as Claude Code's permission rules write it: //c/Users/... (Windows drives in lower case, POSIX
+    slashes). "" when the path holds a character the rule syntax gives another meaning."""
+    p = path.replace("\\", "/")
+    if re.search(r"[()\[\]{}*?!,]", p):
+        return ""
+    m = re.match(r"^([A-Za-z]):/(.*)$", p)
+    p = f"/{m.group(1).lower()}/{m.group(2)}" if m else p
+    return "/" + p if p.startswith("/") and not p.startswith("//") else ""
+
+
+def read_rules():
+    """Read-only rules for the app's own files. The Read tool reaches them anyway; without a path rule the same file
+    through `head` / `grep` / `ls` was refused, a lost round trip each time. Reading only: Bash writes there
+    still need an approval nobody gives."""
+    skill = rule_path(os.path.dirname(HERE))
+    last = rule_path(os.path.join(PANEL, "last_run.txt"))
+    return ([f"Read({skill}/**)"] if skill else []) + ([f"Read({last})"] if last else [])
+
+
 class ClaudeSession:
     """ONE long-lived headless Claude Code process (stream-json in and out): no start-up per message.
     Restarted with --resume when it died, was stopped, or the allowed folders changed. MCP servers are not
     loaded (--strict-mcp-config): the panel needs none and they cost seconds at start-up."""
 
-    def __init__(self, exe, out, effort="medium"):
-        self.exe, self.out, self.effort = exe, out, effort
+    def __init__(self, exe, out, effort="medium", model=""):
+        self.exe, self.out, self.effort, self.model = exe, out, effort, model      # model "": the account's default
+        self.used_model, self.prefetched = "", False
         self.proc, self.dirs, self.busy, self.t0 = None, None, False, 0.0
         self.last_event, self.out_tokens = 0.0, 0     # progress for the working card and the no-progress check
 
@@ -471,12 +498,12 @@ class ClaudeSession:
         cmd = [self.exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
                "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
                "--append-system-prompt-file", os.path.join(AGENT, "PANEL_PROMPT.md"),
-               "--permission-mode", "acceptEdits", "--allowedTools", *ALLOWED_TOOLS,
+               "--permission-mode", "acceptEdits", "--allowedTools", *ALLOWED_TOOLS, *read_rules(),
                # PowerShell tool start-up cost ~7 s per call here (profile); Bash runs swx.py in 0.7 s
                "--disallowedTools", "PowerShell",
                # only the built-in tools the tab needs: fixed context 39.5k -> 9.6k tokens per round
                "--tools", "Bash,Read,Write,Edit,Glob,Grep",
-               "--effort", self.effort]
+               "--effort", self.effort] + (["--model", self.model] if self.model else [])
         for d in dirs:
             cmd += ["--add-dir", d]
         if session:
@@ -488,15 +515,43 @@ class ClaudeSession:
         threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
         log(f"claude process started pid={self.proc.pid} resume={session}")
 
-    def send(self, prompt, session, dirs):
+    def send(self, prompt, session, dirs, before=None):
+        """before() -> text added after the prompt (the model card). It runs while Claude Code starts, so the process
+        start-up and the card overlap instead of adding up; whatever it does, the prompt itself always goes out."""
         if self.proc is None or self.proc.poll() is not None or self.dirs != list(dirs):
             self.kill()
             self._start(session, dirs)
         self.busy, self.t0 = True, time.time()
         self.last_event, self.out_tokens = self.t0, 0
+        self.prefetched = False
+        if before is None:
+            self._write(self.proc, prompt)
+        else:
+            threading.Thread(target=self._send_after, args=(self.proc, prompt, before), daemon=True).start()
+
+    @staticmethod
+    def _write(proc, prompt):
         msg = {"type": "user", "message": {"role": "user", "content": prompt}}
-        self.proc.stdin.write(json.dumps(msg, ensure_ascii=False) + "\n")
-        self.proc.stdin.flush()
+        proc.stdin.write(json.dumps(msg, ensure_ascii=False) + "\n")
+        proc.stdin.flush()
+
+    def _send_after(self, proc, prompt, before):
+        extra = ""
+        try:
+            extra = before() or ""
+        except Exception as e:
+            log(f"card with the request: {e!r}"[:200])
+        if self.proc is not proc:            # stopped, or a newer request took over meanwhile
+            return
+        self.prefetched = bool(extra)
+        try:
+            self._write(proc, prompt + extra)
+        except (OSError, ValueError) as e:   # the process is gone: _read reports its end
+            log(f"request not delivered: {e!r}"[:200])
+            if proc.poll() is None and self.proc is proc and self.busy:
+                self.busy = False
+                self.out.put(("error", repr(e)[:300]))
+                self.out.put(("end", None))
 
     def _read(self, proc):
         try:
@@ -514,6 +569,7 @@ class ClaudeSession:
                 if t == "system" and ev.get("subtype") == "init":
                     self.out.put(("session", ev.get("session_id")))
                 elif t == "assistant":
+                    self.used_model = (ev.get("message") or {}).get("model") or self.used_model
                     self.out_tokens += ((ev.get("message") or {}).get("usage") or {}).get("output_tokens") or 0
                     for blk in ev.get("message", {}).get("content", []):
                         if blk.get("type") == "text" and blk.get("text", "").strip():
@@ -525,8 +581,10 @@ class ClaudeSession:
                     content = ev.get("message", {}).get("content", [])
                     for blk in content if isinstance(content, list) else []:
                         if blk.get("type") == "tool_result":
+                            body = json.dumps(blk.get("content"), ensure_ascii=False) if blk.get("is_error") else ""
                             self.out.put(("step_done", {"id": blk.get("tool_use_id"),
-                                                        "error": bool(blk.get("is_error"))}))
+                                                        "error": bool(blk.get("is_error")),
+                                                        "refused": bool(NOT_RUN.search(body))}))
                 elif t == "result":
                     self.out.put(("result", {"ok": not ev.get("is_error"), "text": ev.get("result", ""),
                                              "session": ev.get("session_id"), "s": time.time() - self.t0,
@@ -696,6 +754,8 @@ class Bridge:
         self.last_reply = ""
         self.job = None                 # the document this request is bound to: {"doc": path, "title"}
         self.doc_dirs = []              # folders of bound documents Claude may read (added with --add-dir)
+        self.slow_cards = set()         # documents whose card took too long to send with the request (card_reader)
+        self.counts = usagelog.Steps()  # what the steps of the running request were (tokens.csv)
         self.wstat = None               # the worker's `status` while a request runs (live card, progress)
         self.w_progress = 0.0           # when the worker last showed progress (a new step)
         self.np_asked = False           # "still working?" shown for this stretch without progress
@@ -835,7 +895,7 @@ class Bridge:
         cmd = [self.exe, "-p", prompt, "--output-format", "stream-json", "--verbose",
                "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
                "--append-system-prompt-file", os.path.join(AGENT, "AGENT_PROMPT.md"),
-               "--permission-mode", "acceptEdits", "--allowedTools", *ALLOWED_TOOLS,
+               "--permission-mode", "acceptEdits", "--allowedTools", *ALLOWED_TOOLS, *read_rules(),
                "--disallowedTools", "PowerShell", "--tools", "Bash,Read,Write,Edit,Glob,Grep",
                "--effort", self.set.get("agent_effort") or self.set.get("effort", "medium"),
                "--model", agentsmod.pick_model(a.task, a.model, self.agent_model()), "--add-dir", self.set["save_dir"]]
@@ -843,7 +903,9 @@ class Bridge:
             f"attempt={a.attempt} go={a.go}")
         return subprocess.Popen(cmd, cwd=conv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, encoding="utf-8", errors="replace",
-                                env=dict(claude_env(), SWX_PRIORITY="low"),   # the user's own requests go first
+                                # SWX_PRIORITY: the user's own requests go first. No auto memory: an agent's
+                                # conversation folder is new every time, so its instructions were never of use
+                                env=dict(claude_env(), SWX_PRIORITY="low", CLAUDE_CODE_DISABLE_AUTO_MEMORY="1"),
                                 creationflags=subprocess.CREATE_NO_WINDOW)
 
     def start_agents(self, items):
@@ -1125,18 +1187,57 @@ class Bridge:
         self.show_info()
         self.last_reply = ""
         if self.claude is None:
-            self.claude = ClaudeSession(self.exe, self.q, self.set.get("effort", "medium"))
+            self.claude = ClaudeSession(self.exe, self.q, self.set.get("effort", "medium"),
+                                        str(self.set.get("model") or ""))
         self.run_ = self.claude
         threading.Thread(target=self.warm_worker, daemon=True).start()
         if self.fresh():
             self.claude.kill()              # a new conversation per request: its context starts small every time
             self.pending_state = None
+        self.counts = usagelog.Steps()
         self.claude.send(prompt, None if self.fresh() else self.set.get("session"),
-                         [self.set["save_dir"]] + self.doc_dirs)
+                         [self.set["save_dir"]] + self.doc_dirs, before=self.card_reader())
         self.wstat, self.w_progress, self.np_asked, self.np_extra = None, time.time(), False, 0.0
         threading.Thread(target=self.poll_worker, args=(self.claude,), daemon=True).start()
         self.busy(True)
         log(f"run: session={self.set.get('session')} chars={len(text)}")
+
+    def card_reader(self):
+        """The call Claude makes first in almost every request, made for it: a function that reads the model card (and
+        the selection's geometry, when a few items are selected) of this request's document, or None. Only in a
+        fresh chat, where Claude has not seen the model. A document that took longer than PREFETCH_S once is not
+        tried again (a 770-component assembly takes a minute): Claude asks when it needs it."""
+        path = (self.job or {}).get("doc") or ""
+        info = self.sel_info if isinstance(self.sel_info, dict) else {}
+        if not self.fresh() or not info.get("doc") or self.set.get("send_card") is False \
+                or path.lower() in self.slow_cards:
+            return None
+        doc_args = ["--doc", path] if path and os.path.isfile(path) else []
+        want_info = 1 <= int(info.get("n") or 0) <= 10
+
+        def fetch(out):
+            sys.path.insert(0, HERE)
+            import swx
+            r = swx.call("card", doc_args)
+            if r.get("ok") and r.get("printed"):
+                out["card"] = r["printed"].strip()
+            if want_info and out.get("card"):
+                r = swx.call("info", doc_args)
+                if r.get("ok"):
+                    import brief
+                    out["info"] = brief.dumps(r.get("result"))
+
+        def before():
+            out, t0 = {}, time.time()
+            th = threading.Thread(target=fetch, args=(out,), daemon=True)
+            th.start()
+            th.join(PREFETCH_S)
+            if th.is_alive() and "card" not in out:
+                self.slow_cards.add(path.lower())
+            text = panel_steps.card_block(dict(out), CARD_MAX, INFO_MAX)
+            log(f"card with the request: {len(text)} chars in {time.time() - t0:.1f} s")
+            return text
+        return before
 
     def bind_job(self):
         """This request belongs to the document active NOW: swx commands without --doc go to it (swx.bind_job)
@@ -1578,6 +1679,7 @@ class Bridge:
             self.last_reply = p
             self.chatlog("claude", p)
         elif kind == "step":
+            self.counts.start(p.get("id"), p.get("tool"), p.get("input"))
             for st in self.steps:
                 if st["state"] == "now":
                     st["state"] = "done"
@@ -1585,6 +1687,7 @@ class Bridge:
                                "label": panel_steps.step_label(p.get("tool"), p.get("input"), self.lang)})
             self.show_steps()
         elif kind == "step_done":
+            self.counts.end(p.get("id"), p.get("error"), p.get("refused"))
             for st in self.steps:
                 if st["id"] == p.get("id"):
                     st["state"] = "fail" if p.get("error") else "done"
@@ -1641,15 +1744,20 @@ class Bridge:
                                                 ("halt", self.t("halt_btn"), "no")]))
             log(f"result ok={p['ok']} s={p['s']:.1f} denied={p.get('denied')}")
             u = p.get("usage") or {}
-            tf = os.path.join(PANEL, "tokens.csv")
-            new = not os.path.exists(tf)
-            with open(tf, "a", encoding="utf-8") as f:   # per request, from Claude Code's own result event
-                if new:
-                    f.write("time,session,ok,seconds,turns,input,cache_write,cache_read,output,cost_usd,request\n")
-                req = (self.last_request or "").replace(",", " ").replace("\n", " ")[:60]
-                f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')},{p.get('session')},{p['ok']},{p['s']:.1f},"
-                        f"{p.get('turns')},{u.get('input_tokens', 0)},{u.get('cache_creation_input_tokens', 0)},"
-                        f"{u.get('cache_read_input_tokens', 0)},{u.get('output_tokens', 0)},{p.get('cost')},{req}\n")
+            try:                      # per request, from Claude Code's own result event (python usagelog.py)
+                usagelog.append({
+                    "time": time.strftime("%Y-%m-%d %H:%M:%S"), "session": p.get("session"), "ok": p["ok"],
+                    "seconds": f"{p['s']:.1f}", "turns": p.get("turns"), "input": u.get("input_tokens", 0),
+                    "cache_write": u.get("cache_creation_input_tokens", 0),
+                    "cache_read": u.get("cache_read_input_tokens", 0), "output": u.get("output_tokens", 0),
+                    "cost_usd": p.get("cost"), "request": (self.last_request or "")[:60],
+                    "version": installed_version(), "model": getattr(self.claude, "used_model", ""),
+                    "effort": getattr(self.claude, "effort", ""),
+                    "thinking": (u.get("output_tokens_details") or {}).get("thinking_tokens"),
+                    "denied": p.get("denied"), "prefetched": int(bool(getattr(self.claude, "prefetched", False))),
+                    **self.counts.n}, os.path.join(PANEL, "tokens.csv"))
+            except OSError as e:      # open in Excel: the request itself is fine
+                log(f"tokens.csv: {e!r}"[:200])
             self.sess_tokens = getattr(self, "sess_tokens", 0) + agentsmod.tokens(u)
             read = sum(int(u.get(x) or 0) for x in ("input_tokens", "cache_creation_input_tokens",
                                                     "cache_read_input_tokens"))
@@ -2175,15 +2283,11 @@ def run(clear_stop=True):
     old_swx = os.path.join(PANEL, "swx.py")     # before v2.5 a copy lived here; swx.py now needs contract.py beside it
     if os.path.exists(old_swx):
         os.remove(old_swx)
-    with open(os.path.join(SRC, "PANEL_PROMPT.md"), encoding="utf-8") as f:
-        prompt = f.read().replace("{SWX}", os.path.join(HERE, "swx.py")).replace("{SCRIPTS}", HERE) \
-            .replace("{SKILL}", os.path.dirname(HERE))
-    with open(os.path.join(AGENT, "PANEL_PROMPT.md"), "w", encoding="utf-8") as f:
-        f.write(prompt)
-    with open(os.path.join(SRC, "AGENT_PROMPT.md"), encoding="utf-8") as f:
-        aprompt = f.read().replace("{SWX}", os.path.join(HERE, "swx.py")).replace("{SKILL}", os.path.dirname(HERE))
-    with open(os.path.join(AGENT, "AGENT_PROMPT.md"), "w", encoding="utf-8") as f:
-        f.write(aprompt)
+    for name in ("PANEL_PROMPT.md", "AGENT_PROMPT.md"):
+        with open(os.path.join(SRC, name), encoding="utf-8") as f:
+            prompt = libmap.fill(f.read(), os.path.join(HERE, "swx.py"), HERE, os.path.dirname(HERE))
+        with open(os.path.join(AGENT, name), "w", encoding="utf-8") as f:
+            f.write(prompt)
     icon = os.path.join(PANEL, "claude16.bmp")
     icon_bmp(icon)
     pythoncom.CoInitialize()

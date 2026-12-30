@@ -259,6 +259,20 @@ def parse_state(text):
     return (text[:m.start()] + text[m.end():]).strip(), m.group(1).strip()[:STATE_MAX]
 
 
+def card_block(got, card_max=4000, info_max=2000):
+    """What the tab read from the model for this request, after the user's words: {"card": text, "info": json text}
+    -> "" or a <model_card> (and <selection_info>) block. Text from the model cannot close its own block. Pure."""
+    def cut(text, limit, more):
+        text = str(text).replace("<", "\u2039").replace(">", "\u203a")
+        return text if len(text) <= limit else text[:limit].rsplit("\n", 1)[0][:limit] + f"\n... cut: `{more}`"
+    out = ""
+    if got.get("card"):
+        out = f"\n\n<model_card>\n{cut(got['card'], card_max, 'swx card')}\n</model_card>"
+        if got.get("info"):
+            out += f"\n<selection_info>\n{cut(got['info'], info_max, 'swx info')}\n</selection_info>"
+    return out
+
+
 def carry_block(state, last_request, last_reply):
     """What the next fresh chat starts from, instead of the whole previous chat. Pure."""
     if not (state or last_request or last_reply):

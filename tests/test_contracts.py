@@ -53,7 +53,8 @@ def test_panel_prompt_lists_every_user_command():
     p = src("swpanel/PANEL_PROMPT.md")
     for name in contract.COMMANDS:
         if name != "ping":
-            assert re.search(rf'"\{{SWX\}}" {name}\b', p), f"PANEL_PROMPT.md misses the {name} command"
+            assert re.search(rf"^    swx {name}\b", p, re.M), f"PANEL_PROMPT.md misses the {name} command"
+    assert '`swx X` below stands for `python "{SWX}" X`' in p      # how the short lines are to be written out
 
 
 @pytest.mark.parametrize("cmd,args", [
