@@ -15,6 +15,9 @@ def tab(ctx):
     exe = tp.find_claude()
     if not exe:
         raise NotRun("Claude Code is not installed on this PC")
+    if hasattr(tp, "write_prompts"):
+        tp.write_prompts()
+        return tp, exe
     os.makedirs(tp.AGENT, exist_ok=True)
     for name in ("PANEL_PROMPT.md", "AGENT_PROMPT.md"):                      # as swpanel_taskpane.run() writes them
         with open(os.path.join(tp.SRC, name), encoding="utf-8") as f:
