@@ -33,6 +33,9 @@ on a PC.
 
 ## Not measured: needs the tab on a PC, on a copy of a model
 
+The live suite does most of it: `python tests/live/live_suite.py live --spend-tokens --only savings`
+(`tests/live/checks/checks_8_savings.py`; `savings_log` needs 20 real requests first).
+
 How many steps, tokens and dollars a real request takes now. After about 20 requests: `python usagelog.py` (old lines
 show as `older`). Look at:
 1. Steps, tokens, cost and seconds per request; `failed_scripts_%` (the audit: 38%) and `lookups_%` (about 35%).

@@ -2273,6 +2273,16 @@ def adopt_stale_pane(swpid, url, frag):
     return None
 
 
+def write_prompts():
+    """The two system prompts with their placeholders filled in, where the Claude processes read them."""
+    os.makedirs(AGENT, exist_ok=True)
+    for name in ("PANEL_PROMPT.md", "AGENT_PROMPT.md"):
+        with open(os.path.join(SRC, name), encoding="utf-8") as f:
+            prompt = libmap.fill(f.read(), os.path.join(HERE, "swx.py"), HERE, os.path.dirname(HERE))
+        with open(os.path.join(AGENT, name), "w", encoding="utf-8") as f:
+            f.write(prompt)
+
+
 def run(clear_stop=True):
     import pythoncom
     import win32com.client
@@ -2283,11 +2293,7 @@ def run(clear_stop=True):
     old_swx = os.path.join(PANEL, "swx.py")     # before v2.5 a copy lived here; swx.py now needs contract.py beside it
     if os.path.exists(old_swx):
         os.remove(old_swx)
-    for name in ("PANEL_PROMPT.md", "AGENT_PROMPT.md"):
-        with open(os.path.join(SRC, name), encoding="utf-8") as f:
-            prompt = libmap.fill(f.read(), os.path.join(HERE, "swx.py"), HERE, os.path.dirname(HERE))
-        with open(os.path.join(AGENT, name), "w", encoding="utf-8") as f:
-            f.write(prompt)
+    write_prompts()
     icon = os.path.join(PANEL, "claude16.bmp")
     icon_bmp(icon)
     pythoncom.CoInitialize()
