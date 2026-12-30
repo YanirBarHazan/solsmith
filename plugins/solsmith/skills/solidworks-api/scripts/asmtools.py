@@ -415,7 +415,8 @@ def motion_check(sw, doc, driver, expected, axis=(0, 0, 1), center_mm=(0, 0, 0),
 
     def problems_of(rows):
         probs = [f"at {r['angle']:g} deg: {p}" for r in rows for p in r.get("problems", [])]
-        ok_pairs = {" / ".join(sorted(p.split(" / "))) for p in designed}
+        from buildplan import designed_pairs
+        ok_pairs = designed_pairs(designed)
         for r in rows:
             bad = {p: v for p, v in (r.get("interference") or {}).items() if p not in ok_pairs}
             if bad:
@@ -545,7 +546,8 @@ def travel_check(sw, doc, part, axis, rng, kind="slide", center_mm=(0, 0, 0), sa
         doc.GraphicsRedraw2()
         return state["pos"]
 
-    ok_pairs = {" / ".join(sorted(p.split(" / "))) for p in designed}
+    from buildplan import designed_pairs
+    ok_pairs = designed_pairs(designed)
     hits = {}
 
     def itf(at):

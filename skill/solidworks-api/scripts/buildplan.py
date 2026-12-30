@@ -37,6 +37,7 @@ judging half (no SolidWorks), so it is tested anywhere.
 """
 import json
 import os
+import re
 import sys
 
 PART_KEYS = {"volume_mm3", "tol_pct", "bbox_mm", "bbox_tol_mm", "bodies", "rebuild_errors"}
@@ -57,6 +58,22 @@ WORDS = {"he": {"not_checked": "לא נבדק", "missing": "הקובץ חסר", 
                 "bodies": "bodies", "rebuild": "rebuild errors", "held": "held by mates", "mates": "mate errors",
                 "interference": "interference", "motion": "motion", "part": "part", "file": "file",
                 "accept": "accept"}}
+
+
+def designed_pairs(designed):
+    """The pairs a plan allows to overlap ("PIN-1 / PLANET-1") as keys to compare with the names interference
+    detection reports. Those come without the instance number ("PIN / PLANET", asmtools.interferences), so each pair
+    is kept both ways; before 2026-12-30 a designed pair written as in the tree never matched and the gate failed."""
+    out = set()
+    for p in designed or ():
+        names = [n.strip() for n in p.split(" / ")]
+        for v in (names, [re.sub(r"-\d+$", "", n) for n in names]):
+            out.add(pair_key(v))
+    return out
+
+
+def pair_key(names):
+    return " / ".join(sorted(set(names)))
 
 
 def load(path):
@@ -212,8 +229,8 @@ def judge_assembly(acc, res):
         if not isinstance(itf, dict):
             rows.append(_row("assembly: interference", "none beyond designed", "-", "not_checked"))
         else:
-            designed = {" / ".join(sorted(p.split(" / "))) for p in (acc["interference"] or {}).get("designed", [])}
-            bad = [r for r in itf.get("rows", []) if " / ".join(sorted(r["components"])) not in designed]
+            designed = designed_pairs((acc["interference"] or {}).get("designed"))
+            bad = [r for r in itf.get("rows", []) if pair_key(r["components"]) not in designed]
             rows.append(_row("assembly: interference", "none beyond designed",
                              "; ".join(f"{' / '.join(r['components'])} {r['mm3']} mm3" for r in bad) or "none",
                              "fail" if bad else "pass"))
