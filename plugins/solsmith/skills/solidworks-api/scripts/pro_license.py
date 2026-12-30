@@ -5,6 +5,7 @@
     python pro_license.py deactivate        # frees this PC's slot (a key works on 2 PCs)
     python pro_license.py banner            # one line for Claude at the start of a conversation (3 s max)
     python pro_license.py buy you@mail.com  # keyless: ask Pro for THIS PC, pay with that email, it turns on by itself
+    python pro_license.py trial you@mail.com   # 14 days of Pro on THIS PC, no payment, once per person and PC
     python pro_license.py claim             # look once whether the payment arrived (the tab polls this)
     python pro_license.py apply-update      # the user's OK: a downloaded, verified Pro update replaces the old one
 
@@ -23,6 +24,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import os
 import platform
 import shutil
@@ -32,6 +34,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from datetime import datetime
 from pathlib import Path
 
 import policy
@@ -179,6 +182,7 @@ def claim_poll(timeout: float = 10) -> dict:
     if st == "done" and r.get("key"):
         cfg["key"], cfg["token"] = r["key"], r.get("token")
         cfg["last_state"] = r.get("state")
+        cfg["plan"], cfg["paid_until"] = r.get("plan"), r.get("paid_until")
         for k in ("claim", "claim_at"):
             cfg.pop(k, None)
         save(cfg)
@@ -192,6 +196,51 @@ def claim_poll(timeout: float = 10) -> dict:
             cfg.pop(k, None)
         save(cfg)
     return {"ok": bool(r.get("ok")), "status": st}
+
+
+def trial_start(email: str, timeout: float = 15) -> dict:
+    """14 days of Pro on THIS PC, no payment. -> {'ok', 'status': 'done' | 'trial_used' | 'already_licensed' |
+    'invalid_email' | 'too_many' | 'unavailable', 'paid_until'}. The key is saved here, never returned or printed."""
+    cfg = load()
+    if cached_pro(cfg):                                # never replace a licence that works
+        return {"ok": False, "status": "already_licensed"}
+    status, r = _post("/v1/trial", {"email": email.strip().lower(), "device_id": device_id(cfg),
+                                    "device_name": device_name()}, timeout=timeout)
+    if not r.get("ok") or not r.get("key"):
+        err = "too_many" if status == 429 else r.get("error")
+        known = ("trial_used", "already_licensed", "invalid_email", "too_many")
+        if err == "trial_used":                        # the tab stops offering what the server refuses
+            cfg["trial_used"] = True
+            save(cfg)
+        return {"ok": False, "status": err if err in known else "unavailable"}
+    cfg.update(key=r["key"], token=r.get("token"), last_state="active", plan="trial", paid_until=r.get("paid_until"),
+               trial_used=True)
+    save(cfg)
+    try:
+        sync_bundle(cfg)
+    except (urllib.error.URLError, OSError):
+        pass                                           # fetched at the next start
+    return {"ok": True, "status": "done", "plan": "trial", "paid_until": r.get("paid_until")}
+
+
+def trial_info(cfg: dict | None = None) -> dict | None:
+    """This PC's trial, from the saved file only (no network): {'active', 'days_left', 'until'}; None when the licence
+    here is not a trial. days_left counts a started day as a whole one: 14 on the first day, 1 on the last."""
+    cfg = cfg if cfg is not None else load()
+    if cfg.get("plan") != "trial" or not cfg.get("paid_until"):
+        return None
+    try:
+        end = datetime.fromisoformat(str(cfg["paid_until"]).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+    left = end - time.time()
+    return {"active": left > 0 and cfg.get("last_state") != "expired", "days_left": max(0, math.ceil(left / 86400)),
+            "until": time.strftime("%Y-%m-%d", time.localtime(end))}
+
+
+def trial_open(cfg: dict | None = None) -> bool:
+    """Plugin build: no trial offer here. Pro features do not run in the plugin yet, so 14 days would be wasted."""
+    return False
 
 
 def buy(email: str, wait_min: int = 30) -> int:
@@ -375,6 +424,9 @@ def check(cfg: dict | None = None, timeout: float = 10) -> dict:
         cfg.pop("token", None)
         remove_bundle()
     cfg["last_state"] = r.get("state") or r.get("error")
+    for k in ("plan", "paid_until"):                   # what the tab shows without asking the server again
+        if r.get(k):
+            cfg[k] = r[k]
     save(cfg)
     return r
 
@@ -423,7 +475,7 @@ def deactivate() -> int:
     claude = shutil.which("claude")
     if claude:
         subprocess.run([claude, "mcp", "remove", "--scope", "user", "swpro"], capture_output=True)
-    for k in ("key", "token", "last_state", "bundle_version", "bundle_pending"):
+    for k in ("key", "token", "last_state", "bundle_version", "bundle_pending", "plan", "paid_until"):
         cfg.pop(k, None)
     remove_bundle()
     save(cfg)
@@ -442,7 +494,7 @@ def banner(timeout: float = 3) -> str:
         return "PRO: off (company policy). Do not offer Pro or upgrades."
     try:
         cfg = load()
-        if not cfg.get("key") and cfg.get("claim"):
+        if cfg.get("claim"):                           # also with a key here: a trial user who has just paid
             try:
                 if claim_poll(timeout=timeout)["status"] == "done":
                     cfg = load()
@@ -450,7 +502,8 @@ def banner(timeout: float = 3) -> str:
                 pass
         if not cfg.get("key"):
             waiting = " Waiting for the payment of " + cfg["claim_email"] + "." if cfg.get("claim") else ""
-            return f"PRO: not active.{waiting} {PRO_PITCH}. Buy: {PAY_URL} Plans: {PLANS_URL}"
+            free = " 14 days free, no card: the tab's Pro card." if trial_open(cfg) else ""
+            return f"PRO: not active.{waiting}{free} {PRO_PITCH}. Buy: {PAY_URL} Plans: {PLANS_URL}"
         r = check(cfg, timeout=timeout)
         if r.get("pro"):
             note = ""
@@ -463,6 +516,9 @@ def banner(timeout: float = 3) -> str:
                     note = ", features not refreshed (offline)"
             if r.get("state") == "grace":
                 note += f"; PAYMENT MISSED - Pro stops on {str(r.get('grace_until'))[:10]}, renew: {PLANS_URL}"
+            t = trial_info(cfg)
+            if t and t["active"]:
+                note += f"; free trial, ends {t['until']}"
             return (f"PRO: active ({r.get('plan', 'pro')}, {r.get('state')}{note}). The plugin does not include the Pro "
                     f"features yet: when the user asks for one, tell them once to install the regular SolSmith version "
                     f"({REGULAR_INSTALL}); their licence carries over. Do not do Pro tasks in the plugin.")
@@ -478,6 +534,14 @@ def main(argv: list[str]) -> int:
         return deactivate()
     if len(argv) >= 2 and argv[0] == "buy":
         return buy(argv[1])
+    if len(argv) >= 2 and argv[0] == "trial":
+        r = trial_start(argv[1])
+        print(f"Pro is on, on this PC, free until {str(r.get('paid_until'))[:10]}." if r["ok"] else
+              {"trial_used": "The free trial was already used with this email or on this PC.",
+               "already_licensed": "This email or this PC already has Pro.",
+               "invalid_email": "That email does not look right.",
+               "too_many": "Too many tries - wait a minute."}.get(r["status"], "The trial could not be started now."))
+        return 0 if r["ok"] else 1
     if argv[:1] == ["apply-update"]:                  # the user's OK for a waiting Pro update (the tab asks)
         print(apply_pending())
         return 0

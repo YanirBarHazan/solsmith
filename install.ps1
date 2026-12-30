@@ -7,6 +7,7 @@
 # Steps (each prints one line):
 #   1. Python 3   - installs it with winget if missing
 #   2. Claude Code - installs it with the official installer if neither it nor the Claude app's copy is found
+#   2b. Git for Windows - installs it with winget if missing (Claude Code runs its commands through it)
 #   3. the skill  - latest version to %USERPROFILE%\.claude\skills\solidworks-api
 #                   (an older copy goes to ~\.solidworks-api\backups\; chats and settings are kept)
 #   4. the Claude tab in SolidWorks - scripts\install_panel.py: pywin32, stops an old tab, starts the new one,
@@ -87,6 +88,33 @@ if (-not $claude) {
 }
 Step ([bool]$claude) $(if ($claude) { "Claude Code" } else { "Claude Code not installed: get the Claude app from claude.com/download, then run this again" })
 
+# 2b. Git for Windows: Claude Code runs its commands through Git Bash; without it the tab can talk but not build.
+# Per-user first (no admin rights); when winget has no such package, the normal one - Windows then asks for permission.
+function Find-GitBash {
+    $spots = @("$env:ProgramFiles\Git\bin\bash.exe", "${env:ProgramFiles(x86)}\Git\bin\bash.exe",
+               "$env:LOCALAPPDATA\Programs\Git\bin\bash.exe")
+    $git = Get-Command git.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($git) { $spots += (Join-Path (Split-Path (Split-Path $git.Source)) "bin\bash.exe") }
+    return $spots | Where-Object { Test-Path $_ } | Select-Object -First 1
+}
+$bash = Find-GitBash
+if (-not $bash -and (Get-Command winget -ErrorAction SilentlyContinue)) {
+    Write-Host "  installing Git for Windows (a minute; Windows may ask for permission) ..."
+    foreach ($scope in @(@("--scope", "user"), @())) {
+        try {
+            winget install -e --id Git.Git --source winget @scope --silent --accept-package-agreements --accept-source-agreements | Out-Null
+        } catch { }
+        Refresh-Path
+        $bash = Find-GitBash
+        if ($bash) { break }
+    }
+}
+Step ([bool]$bash) $(if ($bash) { "Git for Windows" } else { "Git for Windows not installed: the tab can answer but not build. Get it from git-scm.com/downloads/win (the default choices are fine)" })
+
+# SolidWorks itself: only a warning, it may be installed later
+$sw = Test-Path "Registry::HKEY_CLASSES_ROOT\SldWorks.Application"
+Step $sw $(if ($sw) { "SolidWorks" } else { "SolidWorks was not found on this PC: the tab appears once it is installed and opened" })
+
 # 3. the skill (from this folder when run from an extracted ZIP / clone, else downloaded)
 $src = $null
 if ($PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot "skill\solidworks-api\SKILL.md"))) {
@@ -131,8 +159,11 @@ $tabOk = ($LASTEXITCODE -eq 0)
 
 Write-Host ""
 if ($tabOk) {
-    Write-Host "Done. Open SolidWorks: the Claude tab is on the right (Task Pane)." -ForegroundColor Green
-    Write-Host "First time only: click 'connect to Claude' in the tab. Then just type what you need, Hebrew or English."
+    Write-Host $(if ($claude -and $bash) { "Done. Three steps to your first part:" } else { "The tab is in, but see the [!!] lines above. Then:" }) -ForegroundColor $(if ($claude -and $bash) { "Green" } else { "Yellow" })
+    Write-Host "  1. Open SolidWorks (close and reopen it if it is open). The Claude tab is on the right, in the Task Pane."
+    Write-Host "  2. First time only: click 'Sign in to Claude'. You need a paid Claude account (Pro, Max, Team...):"
+    Write-Host "     the free one does not include Claude Code, which runs the tab."
+    Write-Host "  3. Click 'Build me a sample part' and send it, or type what you need, Hebrew or English."
 } else {
     Write-Host "Almost done - see the [!!] / FAIL lines above. Help: github.com/$repo/blob/main/docs/troubleshooting.md" -ForegroundColor Yellow
 }

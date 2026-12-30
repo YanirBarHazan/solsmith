@@ -25,6 +25,7 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gitbash  # noqa: E402
 import panel_steps  # noqa: E402
 import policy  # noqa: E402
 import updater  # noqa: E402
@@ -66,7 +67,7 @@ TXT = {                      # every line the tab itself shows; panel.html holds
             "איפה זה נשמר: השיחות נשמרות אצלך במחשב, וב-Anthropic לפי הגדרות החשבון שלך. בחשבון עסקי Anthropic לא מאמנת מודלים על המידע; בחשבון פרטי זו בחירה שלך בהגדרות הפרטיות של Claude.",
             "שום עדכון בלי אישור: גרסה חדשה מוצגת כאן עם תקציר של מה חדש וקישור לשינויי הקוד, ומותקנת רק כשאתה לוחץ עדכן.",
             "בשקיפות: כדי לבנות בסוליד, Claude מריץ קוד פייתון בהרשאות שלך. לפני מחיקה, בנייה מחדש או דריסת קובץ הוא עוצר ומבקש אישור.",
-            "מה התוסף עצמו שולח: בדיקת גרסה ל-GitHub פעם ביום, ורק במנוי Pro גם בדיקת רישיון. אף פעם לא קבצים, מודלים או שיחות.",
+            "מה התוסף עצמו שולח: בדיקת גרסה ל-GitHub פעם ביום, ורק ב-Pro או בניסיון שלו גם המייל שרשמת ובדיקת רישיון. אף פעם לא קבצים, מודלים או שיחות.",
         ],
         "privacy_ok": "הבנתי",
         "privacy_doc": "מסמך האבטחה המלא",
@@ -83,10 +84,14 @@ TXT = {                      # every line the tab itself shows; panel.html holds
         "resumed": "ממשיך את השיחה הקודמת (שיחה חדשה - בכפתור למעלה)",
         "stopped": "נעצר.",
         "no_cli": "Claude Code לא נמצא במחשב (אפליקציית Claude מותקנת?)",
-        "need_login": "כדי שאוכל לעבוד מכאן צריך להתחבר לחשבון Claude פעם אחת במחשב הזה.",
+        "need_login": "כדי שאוכל לעבוד מכאן צריך להתחבר לחשבון Claude פעם אחת במחשב הזה. צריך חשבון בתשלום של Claude (למשל Pro, Max או Team): החשבון החינמי לא כולל את Claude Code, שמפעיל אותי.",
         "login_btn": "התחבר ל-Claude",
         "login_wait": "נפתח דפדפן להתחברות. אשר שם - הלשונית תזהה לבד כשסיימת.",
         "login_ok": "מחובר. אפשר לכתוב.",
+        "no_shell": "חסר רכיב חינמי אחד במחשב: Git for Windows. בלעדיו אני יכול לענות, אבל לא לבנות בסולידוורקס. אחרי ההתקנה פשוט כותבים לי.",
+        "shell_btn": "התקן עכשיו",
+        "shell_page": "דף ההורדה",
+        "shell_wait": "נפתח חלון התקנה. ייתכן ש-Windows יבקש אישור.",
         "busy": "Claude עדיין עובד על הבקשה הקודמת.",
         "dir": "תיקיית שמירה: {d}",
         "att": "מצורף: {n}",
@@ -134,11 +139,25 @@ TXT = {                      # every line the tab itself shows; panel.html holds
         "next_msg": "המשך לשלב הבא.",
         "halt_msg": "עצור כאן: סכם מה נעשה, מה נבדק ומה נשאר.",
         "update_q": "יש גרסה חדשה: {v} (אצלך {cur}). לעדכן?",
-        "pro_title": "Claude × SolidWorks Pro",
+        "pro_title": "SolSmith Pro",
         "pro_text": "פח ופריסה ל-DXF, מבטים מפוצצים, מציג תלת-ממד, בדיקת DFM ועלות, חישובי חוזק, חבילת ייצור לספק ועד 8 סוכנים במקביל.",
         "pro_price": "99 ₪ לחודש · ביטול בכל עת",
         "pro_buy": "שדרג ל-Pro",
         "pro_plans": "מה כלול",
+        "pro_on": "מנוי Pro פעיל במחשב הזה.",
+        "pro_on_trial": "תקופת הניסיון של Pro פעילה במחשב הזה עד {d}.",
+        "pro_try": "14 ימים חינם",
+        "pro_try_note": "בלי כרטיס אשראי. בסוף התקופה Pro נכבה לבד, והקבצים והגרסה החינמית נשארים.",
+        "pro_trial_q": "לאיזה מייל לרשום את 14 הימים? Pro נפתח מיד במחשב הזה.",
+        "pro_trial_ph": "המייל שלך",
+        "pro_trial_go": "התחל 14 ימים חינם",
+        "pro_trial_done": "מעכשיו Pro פעיל במחשב הזה, חינם עד {d}. הכי טוב להתחיל מקובץ אמיתי שלך:",
+        "pro_trial_used": "תקופת הניסיון כבר נוצלה עם המייל הזה או במחשב הזה. אפשר להמשיך עם \"שדרג ל-Pro\".",
+        "pro_trial_have": "למייל הזה או למחשב הזה כבר יש Pro. אם הוא לא פעיל כאן, כתוב לנו לפני שמשלמים שוב.",
+        "pro_trial_fail": "לא הצלחתי להתחיל את הניסיון עכשיו. נסה שוב בעוד כמה דקות; לא נגבה כלום.",
+        "pro_trial_many": "יותר מדי ניסיונות. נסה שוב בעוד דקה.",
+        "pro_left": "הניסיון של Pro מסתיים ב-{d}. כדי להמשיך בלי הפסקה אפשר לשדרג; אם לא, Pro נכבה לבד והגרסה החינמית ממשיכה.",
+        "pro_ended": "תקופת הניסיון הסתיימה ב-{d}. כל מה שבנית נשאר שלך, והגרסה החינמית ממשיכה לעבוד.",
         "pro_mail_q": "באיזה מייל תשלם? אחרי התשלום Pro נפתח במחשב הזה לבד - בלי מפתח ובלי הגדרות. שים לב: יכולות ה-Pro עובדות כרגע רק בהתקנה הרגילה של SolSmith, לא בתוסף.",
         "pro_mail_ph": "המייל לתשלום",
         "pro_go": "המשך לתשלום",
@@ -199,7 +218,7 @@ TXT = {                      # every line the tab itself shows; panel.html holds
             "Where it is kept: chats stay on this PC, and at Anthropic under your account's settings. On business accounts Anthropic does not train models on it; on a personal account that is your choice in Claude's privacy settings.",
             "No update without you: a new version is shown here with a short what's new and a link to the code changes, and installs only when you click Update.",
             "Openly: to build in SolidWorks, Claude runs Python with your Windows permissions. Before deleting, rebuilding or overwriting a file it stops and asks.",
-            "What the add-on itself sends: a daily version check to GitHub, and with Pro only a licence check. Never files, models or chats.",
+            "What the add-on itself sends: a daily version check to GitHub, and only with Pro or its trial the email you gave and a licence check. Never files, models or chats.",
         ],
         "privacy_ok": "Got it",
         "privacy_doc": "Full security document",
@@ -216,10 +235,14 @@ TXT = {                      # every line the tab itself shows; panel.html holds
         "resumed": "Continuing the previous chat (new chat: the button at the top)",
         "stopped": "Stopped.",
         "no_cli": "Claude Code was not found on this PC (is the Claude app installed?)",
-        "need_login": "To work from here, sign in to your Claude account once on this PC.",
+        "need_login": "To work from here, sign in to your Claude account once on this PC. It has to be a paid Claude account (such as Pro, Max or Team): the free one does not include Claude Code, which runs me.",
         "login_btn": "Sign in to Claude",
         "login_wait": "A browser opens for sign-in. Confirm there - the tab notices by itself when you are done.",
         "login_ok": "Signed in. You can type now.",
+        "no_shell": "One free component is missing on this PC: Git for Windows. Without it I can answer, but not build in SolidWorks. Once it is installed, just write to me.",
+        "shell_btn": "Install now",
+        "shell_page": "Download page",
+        "shell_wait": "An install window opens. Windows may ask for permission.",
         "busy": "Claude is still working on the previous request.",
         "dir": "Save folder: {d}",
         "att": "Attached: {n}",
@@ -267,11 +290,25 @@ TXT = {                      # every line the tab itself shows; panel.html holds
         "next_msg": "Continue with the next step.",
         "halt_msg": "Stop here: sum up what was done, what was checked and what is left.",
         "update_q": "A new version is out: {v} (you have {cur}). Update now?",
-        "pro_title": "Claude × SolidWorks Pro",
+        "pro_title": "SolSmith Pro",
         "pro_text": "Sheet metal and flat DXF, exploded views, a 3D viewer, DFM and cost checks, stress calculations, a manufacturing package for your supplier and up to 8 parallel agents.",
         "pro_price": "₪99 a month · cancel any time",
         "pro_buy": "Upgrade to Pro",
         "pro_plans": "What's included",
+        "pro_on": "Pro is on, on this PC.",
+        "pro_on_trial": "Pro is on, on this PC, as a free trial until {d}.",
+        "pro_try": "14 days free",
+        "pro_try_note": "No credit card. At the end Pro turns off by itself; your files and the free version stay.",
+        "pro_trial_q": "Which email should the 14 days go under? Pro turns on on this PC right away.",
+        "pro_trial_ph": "Your email",
+        "pro_trial_go": "Start 14 days free",
+        "pro_trial_done": "Pro is on, on this PC, free until {d}. Best start: a real file of yours.",
+        "pro_trial_used": "The free trial was already used with this email or on this PC. You can go on with \"Upgrade to Pro\".",
+        "pro_trial_have": "This email or this PC already has Pro. If it is not on here, write to us before paying again.",
+        "pro_trial_fail": "The trial could not be started now. Try again in a few minutes; nothing is charged.",
+        "pro_trial_many": "Too many tries. Try again in a minute.",
+        "pro_left": "Your Pro trial ends on {d}. Upgrade to go on without a break; if not, Pro turns off by itself and the free version goes on.",
+        "pro_ended": "Your trial ended on {d}. Everything you built stays yours, and the free version keeps working.",
         "pro_mail_q": "Which email will you pay with? After the payment Pro turns on on this PC by itself - no key, no setup. Note: Pro features run only in the regular SolSmith install for now, not in the plugin.",
         "pro_mail_ph": "Email for the payment",
         "pro_go": "Continue to payment",
@@ -447,6 +484,9 @@ def claude_env():
     policy may turn off Claude Code's own non-essential traffic (usage metrics, error reports, surveys, /feedback);
     the model connection itself stays."""
     env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1", SWX_JOB=JOB)
+    bash = gitbash.find()
+    if bash:
+        env["CLAUDE_CODE_GIT_BASH_PATH"] = bash
     if not policy.allowed("claude_nonessential_traffic"):
         env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
         env["DISABLE_TELEMETRY"] = "1"
@@ -588,6 +628,15 @@ def claim_start(q, email):
         q.put(("claim", {"email": email, **pro_license.claim_start(email)}))
     except Exception as e:
         q.put(("claim", {"email": email, "ok": False, "status": "error", "error": repr(e)[:120]}))
+
+
+def trial_start(q, email):
+    try:
+        import pro_license
+        q.put(("trial", pro_license.trial_start(email)))
+    except Exception as e:
+        log(f"trial start failed: {e!r}"[:200])
+        q.put(("trial", {"ok": False, "status": "unavailable"}))
 
 
 def claim_wait(q, minutes=60):
@@ -1248,6 +1297,18 @@ class Bridge:
         log("pro activated by claim")
         threading.Thread(target=check_pro, args=(self.q,), daemon=True).start()   # refresh the PRO: line
 
+    def trial_started(self, p):
+        """Pro is on: say until when, and offer the Pro starters of the first screen (they fill the box)."""
+        card = '<div class="card">' + "".join(
+            f'<button class="ghost" onclick="askPro({i})">{esc(name)}</button>'
+            for i, name in enumerate(self.PRO_STARTS[self.lang])) + "</div>"
+        self.bubble(self.t("pro_trial_done", d=str(p.get("paid_until") or "")[:10]), card=card)
+        log("pro trial started")
+        threading.Thread(target=check_pro, args=(self.q,), daemon=True).start()   # refresh the PRO: line
+
+    # names of the first two Pro starters in panel.html (askPro(n) fills the box with the n-th one)
+    PRO_STARTS = {"he": ("פריסת פח", "מבט מפוצץ"), "en": ("Sheet metal flat", "Exploded view")}
+
     def claim_email(self):
         try:
             import pro_license
@@ -1258,16 +1319,49 @@ class Bridge:
     def pro_active(self):
         return (self.pro_line or "").startswith("PRO: active")
 
+    def trial(self):
+        """(may the 14 days be offered here, this PC's trial or None) from the saved licence file, no network."""
+        try:
+            import pro_license
+            cfg = pro_license.load()
+            return pro_license.trial_open(cfg), pro_license.trial_info(cfg)
+        except Exception as e:
+            log(f"trial state failed: {e!r}"[:200])
+            return False, None
+
+    def trial_note(self):
+        """The last 3 days of a trial: one line and the upgrade button, once a day, never in the middle of work."""
+        info = self.trial()[1]
+        today = time.strftime("%Y-%m-%d")
+        if (not info or not info["active"] or info["days_left"] > 3 or self.set.get("trial_note") == today
+                or not self.pro_active() or self.claim_waiting() or not policy.allowed("pro")):
+            return
+        self.set["trial_note"] = today
+        self.save_settings()
+        self.bubble(self.t("pro_left", d=info["until"]), card=self.card([("pro_buy", self.t("pro_buy"), "ok"),
+                                                                        ("noop", self.t("later_btn"), "no")]))
+
+    def claim_waiting(self):
+        try:
+            import pro_license
+            return bool(pro_license.load().get("claim"))
+        except Exception:
+            return False
+
     def pro_card(self):
         """The Pro offer: once under the first reply of a conversation, and when Claude ends a reply with [[PRO]]
         (a Pro feature was asked for). The button opens the payment page in the browser. Never under a company
         policy that turns Pro off."""
         if not policy.allowed("pro"):
             return
+        free, info = self.trial()                      # the 14 days first; after them, what stays and the upgrade
+        ended = f'<div class="pro-t">{esc(self.t("pro_ended", d=info["until"]))}</div>' if info else ""
+        note = f'<div class="pro-t">{esc(self.t("pro_try_note"))}</div>' if free else ""
+        first = f'<button class="buy" onclick="act(\'pro_try\')">{esc(self.t("pro_try"))}</button>' if free else ""
         self.add('<div class="pro"><div class="pro-h"><span class="pro-badge">PRO</span>'
-                 f'{esc(self.t("pro_title"))}</div><div class="pro-t">{esc(self.t("pro_text"))}</div>'
-                 f'<div class="pro-p">{esc(self.t("pro_price"))}</div><div class="card">'
-                 f'<button class="buy" onclick="act(\'pro_buy\')">{esc(self.t("pro_buy"))}</button>'
+                 f'{esc(self.t("pro_title"))}</div>{ended}<div class="pro-t">{esc(self.t("pro_text"))}</div>{note}'
+                 f'<div class="pro-p">{esc(self.t("pro_price"))}</div><div class="card">{first}'
+                 f'<button class="{"ghost" if free else "buy"}" onclick="act(\'pro_buy\')">{esc(self.t("pro_buy"))}</button>'
                  f'<button class="ghost" onclick="act(\'pro_plans\')">{esc(self.t("pro_plans"))}</button>'
                  '</div></div>')
 
@@ -1301,15 +1395,18 @@ class Bridge:
                  f'<button class="ghost" onclick="act(\'privacy_doc\')">{esc(self.t("privacy_doc"))}</button>'
                  '</div></div>')
 
-    def pro_mail_card(self):
+    def pro_mail_card(self, kind="pro"):
+        """The email form: kind "pro" (pay with it) or "pro_trial" (14 days free)."""
+        ask = {"pro": "pro_mail_q", "pro_trial": "pro_trial_q"}[kind]
+        ph = {"pro": "pro_mail_ph", "pro_trial": "pro_trial_ph"}[kind]
         n = getattr(self, "_mail_n", 0) + 1         # a fresh input id each time the form is shown
         self._mail_n = n
         fid = f"pro_mail{n}"
-        self.add(f'<div class="pro"><div class="pro-t">{esc(self.t("pro_mail_q"))}</div>'
-                 f'<input id="{fid}" class="pro-in" type="text" dir="ltr" placeholder="{esc(self.t("pro_mail_ph"))}" '
-                 f'onkeydown="if((event||window.event).keyCode==13){{act(\'pro_go:\'+this.value);return false;}}">'
-                 f'<div class="card"><button class="buy" onclick="act(\'pro_go:\'+document.getElementById(\'{fid}\').value)">'
-                 f'{esc(self.t("pro_go"))}</button></div></div>')
+        self.add(f'<div class="pro"><div class="pro-t">{esc(self.t(ask))}</div>'
+                 f'<input id="{fid}" class="pro-in" type="text" dir="ltr" placeholder="{esc(self.t(ph))}" '
+                 f'onkeydown="if((event||window.event).keyCode==13){{act(\'{kind}_go:\'+this.value);return false;}}">'
+                 f'<div class="card"><button class="buy" onclick="act(\'{kind}_go:\'+document.getElementById(\'{fid}\').value)">'
+                 f'{esc(self.t(kind + "_go"))}</button></div></div>')
         try:
             self.el(fid).focus()
         except Exception:
@@ -1461,12 +1558,30 @@ class Bridge:
             os.startfile(self.update_info["url"])          # the browser, not this pane
         elif flag == "pro_buy":
             self.pro_mail_card()
-        elif flag.startswith("pro_go:"):
-            email = flag[7:].strip()
+        elif flag == "pro_menu":                    # the menu: the offer, or that Pro is on (a trial: until when)
+            if not self.pro_active():
+                self.pro_card()
+            else:
+                info = self.trial()[1]
+                self.sys(self.t("pro_on_trial", d=info["until"]) if info else self.t("pro_on"))
+        elif flag == "pro_try":
+            self.pro_mail_card("pro_trial")
+        elif flag == "pro_hint":                    # a starter that needs Pro: say so before a request is spent on it
+            if self.pro_line and not self.pro_active() and not getattr(self, "_hinted", False):
+                self._hinted = True
+                self.pro_card()
+        elif flag == "shell_install":
+            self.install_shell()
+        elif flag == "shell_page":
+            os.startfile(gitbash.DOWNLOAD)
+        elif flag.startswith(("pro_go:", "pro_trial_go:")):
+            kind, email = flag.split(":", 1)
+            email = email.strip()
             if "@" not in email or "." not in email.split("@")[-1]:
                 self.sys(self.t("pro_bad_mail"))
             else:
-                threading.Thread(target=claim_start, args=(self.q, email), daemon=True).start()
+                threading.Thread(target=trial_start if kind == "pro_trial_go" else claim_start,
+                                 args=(self.q, email), daemon=True).start()
         elif flag == "pro_plans":
             try:
                 import pro_license
@@ -1628,9 +1743,11 @@ class Bridge:
                     self.pro_card_due = False
                 if items:
                     self.start_agents(items)
-            if p["ok"] and self.pro_card_due and self.pro_line and not self.pro_active():
+            # the offer comes after an answer, never on top of a question the user still has to answer
+            asks = panel_steps.asks(txt or self.last_reply)
+            if p["ok"] and self.pro_card_due and self.pro_line and not self.pro_active() and not asks:
                 self.pro_card()
-            self.pro_card_due = False
+            self.pro_card_due = self.pro_card_due and p["ok"] and asks
             self.trace(p)
             marker = panel_steps.parse_reply(txt + "\n" + self.last_reply)[2]
             if marker == "approve":
@@ -1695,6 +1812,15 @@ class Bridge:
             self.pro_line = p
             log(p[:80])
             self.pro_update_card()
+            self.trial_note()
+        elif kind == "trial":
+            if p.get("ok"):
+                self.trial_started(p)
+            else:
+                self.sys(self.t({"invalid_email": "pro_bad_mail", "trial_used": "pro_trial_used",
+                                 "already_licensed": "pro_trial_have",
+                                 "too_many": "pro_trial_many"}.get(p.get("status"), "pro_trial_fail")))
+                log(f"trial not started: {p.get('status')}")
         elif kind == "claim":
             st = p.get("status")
             if st == "done":
@@ -1778,6 +1904,21 @@ class Bridge:
     def offer_login(self):
         self.bubble(self.t("need_login"), card=self.card([("login", self.t("login_btn"), "ok")]))
 
+    def offer_shell(self):
+        """No Git Bash: Claude Code has no shell here, so nothing could be built. Said once at the start, with a way out."""
+        if self.exe and not gitbash.find():
+            log("no git bash on this PC")
+            self.bubble(self.t("no_shell"), card=self.card([("shell_install", self.t("shell_btn"), "ok"),
+                                                            ("shell_page", self.t("shell_page"), "ghost")]))
+
+    def install_shell(self):
+        if not shutil.which("winget"):
+            os.startfile(gitbash.DOWNLOAD)
+            return
+        subprocess.Popen(f'cmd /c "{gitbash.WINGET} --scope user || {gitbash.WINGET} || pause"',
+                         creationflags=subprocess.CREATE_NEW_CONSOLE)
+        self.sys(self.t("shell_wait"))
+
     def start_login(self):
         # a small console window: the browser opens for the Anthropic sign-in; the window closes by itself
         subprocess.Popen([self.exe, "auth", "login"], cwd=AGENT, creationflags=subprocess.CREATE_NEW_CONSOLE)
@@ -1814,6 +1955,7 @@ class Bridge:
             f'<div class="rc" onclick="act(\'resume:{esc(c["sid"])}\')"><span class="rt">{esc(c["t"][5:16])}</span>'
             f'{esc(c["title"])}</div>' for c in rows)
         self.el("recentbox").style.display = "block" if rows else "none"
+        self.el("firstpart").style.display = "none" if rows else "block"     # a sample part, until there is a first chat
 
     def history_card(self):
         rows = self.conversations()
@@ -1857,6 +1999,7 @@ class Bridge:
         self.show_info()
         self.replay()          # nothing to replay: the page shows its first screen (greeting, tour, privacy lines)
         self.show_recent()
+        self.offer_shell()
         self.login_poll = None
         if self.exe:
             threading.Thread(target=check_login, args=(self.q, self.exe), daemon=True).start()
