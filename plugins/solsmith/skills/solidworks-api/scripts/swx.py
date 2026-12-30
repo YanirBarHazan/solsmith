@@ -105,6 +105,49 @@ def pid_alive(pid):
         k.CloseHandle(h)
 
 
+def process_info(pid):
+    """-> (image file name in lower case, start time) of a running Windows process, or None."""
+    import ctypes
+    from ctypes import wintypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.OpenProcess.restype = wintypes.HANDLE
+    k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k.CloseHandle.argtypes = [wintypes.HANDLE]
+    k.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+                                             ctypes.POINTER(wintypes.DWORD)]
+    k.GetProcessTimes.argtypes = [wintypes.HANDLE] + [ctypes.POINTER(wintypes.FILETIME)] * 4
+    h = k.OpenProcess(0x1000, False, int(pid))          # PROCESS_QUERY_LIMITED_INFORMATION
+    if not h:
+        return None
+    try:
+        buf, n = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+        t = [wintypes.FILETIME() for _ in range(4)]
+        if not k.QueryFullProcessImageNameW(h, 0, buf, ctypes.byref(n)) \
+                or not k.GetProcessTimes(h, *[ctypes.byref(x) for x in t]):
+            return None
+        started = ((t[0].dwHighDateTime << 32) + t[0].dwLowDateTime) / 1e7 - 11644473600
+        return os.path.basename(buf.value).lower(), started
+    finally:
+        k.CloseHandle(h)
+
+
+def recorded_worker_pid(path=None, info=process_info):
+    """The pid in worker.json, only when it still IS that worker. Windows gives the number of an ended process to the
+    next program, which may be SolidWorks itself with unsaved work: the pid may be killed only when it is a Python
+    process that started before worker.json was written. None otherwise."""
+    path = path or os.path.join(PANEL, "worker.json")
+    try:
+        with open(path, encoding="utf-8") as f:
+            pid = int(json.load(f)["pid"])
+        written = os.path.getmtime(path)
+        found = info(pid)
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, ImportError):
+        return None
+    if not found or not found[0].startswith("python") or found[1] > written + 1:
+        return None
+    return pid
+
+
 def connect(port, wait=BUSY_WAIT):
     """The worker runs one command at a time; with several agents its queue of waiting connections can be full
     for a while. A refused connection is retried for `wait` seconds before the worker counts as not running."""
@@ -123,7 +166,9 @@ def connect(port, wait=BUSY_WAIT):
             return None
 
 
-def call(cmd, args):
+def call(cmd, args, opened=None):
+    """Send one command to the worker and wait for its answer. opened(socket): called once connected; shutting that
+    socket down stops this command only (the worker sees that its client is gone), also while it waits its turn."""
     try:
         contract.check(cmd, args)
     except contract.ContractError as e:
@@ -146,6 +191,8 @@ def call(cmd, args):
         return {"ok": False, "result": "worker not running: " + _no_worker_hint()}
     with s:
         s.settimeout(None)
+        if opened:
+            opened(s)
         if cmd == "run":                 # the worker runs in another folder: send the script's full path
             args = list(args)
             i = 0
@@ -164,9 +211,9 @@ def call(cmd, args):
         req = {"token": w["token"], "cmd": cmd, "args": args}
         if os.environ.get("SWX_PRIORITY") == "low":     # background agents: the user's own requests go first
             req["prio"] = 1
-        s.sendall((json.dumps(req) + "\n").encode("utf-8"))
         data = b""
         try:
+            s.sendall((json.dumps(req) + "\n").encode("utf-8"))
             while not data.endswith(b"\n"):
                 chunk = s.recv(65536)
                 if not chunk:
@@ -174,10 +221,14 @@ def call(cmd, args):
                 data += chunk
         except OSError:
             data = b""
-    if not data.strip():     # the worker ended mid-command (the tab's watchdog restarts a stuck one)
+    try:
+        answer = json.loads(data.decode("utf-8"))
+    except ValueError:       # nothing, or an answer cut off in the middle
+        answer = None
+    if not isinstance(answer, dict):     # the worker ended mid-command (the tab's watchdog restarts a stuck one)
         return {"ok": False, "result": "worker restarted while this command ran (it was stuck or ended): check "
                                        "what the command left (card / info), then try again once"}
-    return json.loads(data.decode("utf-8"))
+    return answer
 
 
 DOC_COMMANDS = {k for k, v in contract.COMMANDS.items() if any(a["name"] == "--doc" for a in v["args"])}
@@ -195,8 +246,10 @@ def bind_job(cmd, args, environ=None):
             path = (json.load(f) or {}).get("doc") or ""
     except (OSError, ValueError):
         return list(args)
-    if not path or not os.path.isfile(path):         # an unsaved new document has no path: the active one, as before
+    if not path:                                     # an unsaved new document has no path: the active one, as before
         return list(args)
+    # also when the file is not there now (a network drive that dropped, a renamed folder): the worker finds the open
+    # document by its path or says it cannot. Falling back to the active document would change somebody else's model
     return list(args) + ["--doc", path]
 
 

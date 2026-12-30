@@ -102,6 +102,7 @@ if ($PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot "skill\solidworks-api
     if (-not $src) { throw "skill/solidworks-api not found in the download" }
 }
 $same = (Test-Path $SkillDir) -and ((Resolve-Path $SkillDir).Path -eq (Resolve-Path $src).Path)
+$bak = $null
 if (-not $same) {
     if (Test-Path $SkillDir) {
         $bak = Join-Path $env:USERPROFILE (".solidworks-api\backups\solidworks-api-" + (Get-Date -Format "yyyyMMdd-HHmmss"))
@@ -109,7 +110,20 @@ if (-not $same) {
         Move-Item $SkillDir $bak
     }
     New-Item -ItemType Directory -Force (Split-Path $SkillDir) | Out-Null
-    Copy-Item $src $SkillDir -Recurse
+    try {
+        Copy-Item $src $SkillDir -Recurse
+        foreach ($p in @("pro", "pro.pending")) {       # Pro features already on this PC stay
+            if ($bak -and (Test-Path (Join-Path $bak $p)) -and -not (Test-Path (Join-Path $SkillDir $p))) {
+                Copy-Item (Join-Path $bak $p) (Join-Path $SkillDir $p) -Recurse
+            }
+        }
+    } catch {                                           # disk full, a locked file: the old version comes back
+        if ($bak) {
+            Remove-Item $SkillDir -Recurse -Force -ErrorAction SilentlyContinue
+            if (-not (Test-Path $SkillDir)) { Move-Item $bak $SkillDir }
+        }
+        throw
+    }
 }
 # which commit this copy came from: the tab's update check offers a newer main even when VERSION was not raised
 if (-not $same -and -not ($PSScriptRoot -and (Test-Path (Join-Path $PSScriptRoot "skill\solidworks-api\SKILL.md")))) {

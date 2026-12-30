@@ -93,7 +93,8 @@ def set_value(path, name, value, note=None):
             tail = (m.group(4) or ";").rstrip()
             tail += f" | {note or 'changed'} {time.strftime('%d/%m/%Y')}: {old} -> {new}"
             lines[i] = f"{m.group(1)}{new}{' ' * pad}{tail}"
-            open(path, "w", encoding="utf-8").write("\n".join(lines))
+            import filesafe
+            filesafe.write_text(path, "\n".join(lines))
             return old
     raise KeyError(f"{name} not found in {os.path.basename(path)}")
 

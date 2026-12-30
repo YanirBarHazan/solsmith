@@ -406,18 +406,18 @@ def export(w, args):
     if os.path.exists(out):
         if "--overwrite" not in fl:
             raise FileExistsError(f"export: {out} exists; pass --overwrite to replace it")
-        os.remove(out)
     os.makedirs(os.path.dirname(out), exist_ok=True)
     data = None
     if ext == ".pdf":
         data = w.sw.GetExportFileData(k("swExportPdfData", 1))
         if data is not None:
             data.SetSheets(k("swExportData_ExportAllSheets", 1), None)
-    with shown(w, doc) if doc.GetType() == 3 else contextlib.nullcontext():
+    import filesafe
+    with filesafe.replacing(out, state=False), shown(w, doc) if doc.GetType() == 3 else contextlib.nullcontext():
         r = doc.Extension.SaveAs(out, 0, k("swSaveAsOptions_Silent", 1) | k("swSaveAsOptions_Copy", 2), data, 0, 0)
+        if not os.path.exists(out) or os.path.getsize(out) == 0:       # inside: the old file comes back
+            raise RuntimeError(f"export {fmt} failed: {r}")
     ok = r[0] if isinstance(r, tuple) else r
-    if not os.path.exists(out) or os.path.getsize(out) == 0:
-        raise RuntimeError(f"export {fmt} failed: {r}")
     return {"doc": doc.GetTitle(), "file": out, "kb": round(os.path.getsize(out) / 1024, 1), "result": bool(ok)}
 
 
@@ -804,10 +804,13 @@ def save_as(w, args):
     os.makedirs(os.path.dirname(out), exist_ok=True)
     old = doc.GetPathName()
     opts = k("swSaveAsOptions_Silent", 1) | (k("swSaveAsOptions_Copy", 2) if "--copy" in fl else 0)
+    import filesafe
+    filesafe.before_write(out)                 # --overwrite: the file that was there is kept in the backup folder
     r = doc.Extension.SaveAs(out, 0, opts, None, 0, 0)
     ok = r[0] if isinstance(r, tuple) else r
     if not ok or not os.path.exists(out):
         raise RuntimeError(f"save_as failed: {r}")
+    filesafe.record(out, state=False)
     return {"doc": doc.GetTitle(), "file": out, "was": old or None, "copy": "--copy" in fl, "saved": True}
 
 
