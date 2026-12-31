@@ -13,7 +13,9 @@ by default, so a user cannot loosen it; the skill only reads it. Any key may be 
     }
 
 Environment variables override nothing here on purpose: a policy is a company decision, not a user setting.
-Developers can point SWPOLICY_FILE at another file for tests.
+Developers can point SWPOLICY_FILE at another file for tests; it is ignored on a PC that has the company's file.
+A policy file that is there but cannot be read (a typo, no permission) switches everything above OFF: the company
+meant to restrict something, and "allow all" would be the wrong guess.
 """
 import json
 import os
@@ -22,25 +24,49 @@ DEFAULTS = {"update_check": True, "pro": True, "send_device_name": True, "claude
             "test_hooks": False}
 
 
+LOCKED = {k: False for k in DEFAULTS}
+
+
+def _program_data():
+    """%ProgramData% as Windows itself knows it: the environment variable of a process can be changed by its user."""
+    if os.name == "nt":
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
+                                r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList") as k:
+                return os.path.expandvars(winreg.QueryValueEx(k, "ProgramData")[0])
+        except (ImportError, OSError):
+            pass
+    return os.environ.get("ProgramData") or os.environ.get("PROGRAMDATA") or "/etc"
+
+
+def company_path():
+    return os.path.join(_program_data(), "ClaudeSolidWorks", "policy.json")
+
+
 def path():
-    if os.environ.get("SWPOLICY_FILE"):
+    real = company_path()
+    if os.environ.get("SWPOLICY_FILE") and not os.path.lexists(real):
         return os.environ["SWPOLICY_FILE"]
-    base = os.environ.get("ProgramData") or os.environ.get("PROGRAMDATA") or "/etc"
-    return os.path.join(base, "ClaudeSolidWorks", "policy.json")
+    return real
 
 
 def load():
-    """Defaults, overridden by the policy file's known keys (unknown keys and wrong types are ignored)."""
+    """Defaults, overridden by the policy file's known keys (unknown keys and wrong types are ignored). No file: the
+    defaults. A file that cannot be read or is not a JSON object: everything off."""
     out = dict(DEFAULTS)
     try:
         with open(path(), encoding="utf-8-sig") as f:
             raw = json.load(f)
-    except (OSError, ValueError):
+    except FileNotFoundError:
         return out
-    if isinstance(raw, dict):
-        for k, v in raw.items():
-            if k in DEFAULTS and isinstance(v, bool):
-                out[k] = v
+    except (OSError, ValueError):
+        return dict(LOCKED)
+    if not isinstance(raw, dict):
+        return dict(LOCKED)
+    for k, v in raw.items():
+        if k in DEFAULTS and isinstance(v, bool):
+            out[k] = v
     return out
 
 

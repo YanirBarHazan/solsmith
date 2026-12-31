@@ -15,3 +15,22 @@ if "sw_common" not in sys.modules:
     stub.T = lambda *a, **k: None
     stub.swconst = types.SimpleNamespace(constants=types.SimpleNamespace())
     sys.modules["sw_common"] = stub
+
+
+if os.name != "nt":                      # the tab is Windows only; its process handling still runs in the tests elsewhere
+    import signal
+    import subprocess
+    import time
+    subprocess.CREATE_NO_WINDOW = subprocess.CREATE_NEW_CONSOLE = 0
+    _run = subprocess.run
+
+    def run(cmd, *a, **k):
+        if isinstance(cmd, (list, tuple)) and cmd and cmd[0] == "taskkill":
+            try:
+                os.kill(int(cmd[cmd.index("/PID") + 1]), signal.SIGKILL)
+                time.sleep(0.1)          # taskkill returns once the process is gone
+            except (OSError, ValueError):
+                pass
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return _run(cmd, *a, **k)
+    subprocess.run = run

@@ -1,6 +1,6 @@
-# Claude × SolidWorks
+# SolSmith
 
-### Describe the part. Claude builds it in SolidWorks, measures it, and proves it works.
+### Describe the part. Claude builds it in SolidWorks, measures it, and shows you the numbers.
 
 [![License: PolyForm Shield](https://img.shields.io/badge/license-PolyForm%20Shield-blue.svg)](LICENSE) [![Plans: Free | Pro | Company](https://img.shields.io/badge/plans-Free%20%7C%20Pro%20%7C%20Company-8A2BE2.svg)](PLANS.md)
 ![SolidWorks 2019 | 2025](https://img.shields.io/badge/SolidWorks-2019%20%7C%202025-red)
@@ -8,9 +8,10 @@
 ![Hebrew + English](https://img.shields.io/badge/language-Hebrew%20%7C%20English-blue)
 
 
-> **Free for everyone, including at work.** Need more? **Pro** adds sheet metal, DXF → flat parts, simulation and a
-> manufacturing package, with new features every month. **Company** builds in your templates and standards.
-> [Compare plans](PLANS.md) · **[Company version: let's talk on LinkedIn](https://www.linkedin.com/in/yanir-hazan)**
+> **Free for everyone, including at work.** **Pro** adds sheet metal with flat DXF, exploded views and a manufacturing
+> package: **14 days free, no card**, from the tab itself. [Compare plans](PLANS.md)
+>
+> **Start here:** [what you need and what it costs](#what-you-need-and-what-it-costs) → [install](#quick-start-5-minutes-no-code) → press **Build me a sample part**
 
 [עברית](README.he.md) · [Getting started](docs/getting-started.md) · [How it works](docs/how-it-works.md) · [Changelog](docs/changelog/README.md) · [Example project](examples/desk-agent/README.md)
 
@@ -19,10 +20,33 @@
   <br><sub>Claude building a folding phone stand (3 parts + mated assembly) from the Claude tab inside SolidWorks, then changing it in place (thinking time cut, sped up). <a href="assets/demo/demo.mp4">Full video</a></sub>
 </p>
 
-<p align="center">
-  <a href="https://www.linkedin.com/in/yanir-hazan"><img src="https://img.shields.io/badge/Tried_it%3F_Tell_me_how_it_went-LinkedIn-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white" alt="Feedback on LinkedIn"></a>
-  <a href="https://www.linkedin.com/in/yanir-hazan"><img src="https://img.shields.io/badge/Custom_version_for_your_company-Let%27s_talk-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white" alt="Custom version for your company"></a>
-</p>
+## What you need and what it costs
+
+| | |
+|---|---|
+| **SolidWorks** | 2019 to 2025 on Windows, Student Edition included. Your own licence. |
+| **A paid Claude account** | Pro, Max, Ultra, Team or Enterprise, paid to Anthropic ([plans](https://claude.com/pricing)). The free Claude account is **not enough**: it does not include Claude Code, which runs the tab ([source](https://code.claude.com/docs/en/setup#authenticate)). Your use of the tab counts toward that plan's limits. |
+| **SolSmith** | Free, also at work. No sign-up. |
+| **SolSmith Pro** (optional) | 14 days free from the tab, no card. Then a subscription, or it turns off by itself and the free version stays. [What is in it](PLANS.md) |
+
+## Quick start (5 minutes, no code)
+
+1. Press **Windows key + R**, paste this line, press **Enter**:
+   ```
+   powershell -ExecutionPolicy Bypass -NoExit -c "irm https://raw.githubusercontent.com/YanirBarHazan/solsmith/main/install.ps1 | iex"
+   ```
+   *Or:* **Code → Download ZIP** on this page, extract it, double-click **`install.cmd`**.
+   On a work computer, read [Permissions and what it changes on your PC](#permissions-and-what-it-changes-on-your-pc) first: it has a line that installs a fixed, reviewed version.
+2. Wait for **Done**. It adds what is missing: Python, Claude Code, Git for Windows, the skill and the Claude tab. A line with `[!!]` says what to do.
+3. Open SolidWorks. The **Claude** tab appears in the Task Pane on the right. First time only: click **Sign in to Claude**.
+4. Click **Build me a sample part** and send it: a small flange, built from nothing and measured, no open file needed. Then type what you need, for example:
+   > *Design a wall bracket for a 40 mm pipe, two M5 screws, printable in PLA without supports.*
+
+   For a new design, Claude first asks a few short start questions (how much to verify, a review report, its understanding of your design). Then it builds. Small changes to an existing model (a value, a fillet, a rename) it just does.
+
+   The tab speaks Hebrew and English: switch with the flag at the top of the tab.
+
+Using Claude Code outside SolidWorks works too: the skill is in `%USERPROFILE%\.claude\skills\solidworks-api`, and on first use Claude checks that the tab is installed and fixes it if not. Step by step with pictures: [docs/getting-started.md](docs/getting-started.md).
 
 A **skill for [Claude Code](https://claude.com/claude-code)** that turns Claude into a SolidWorks engineer on your own PC. You say what you need in plain words, Hebrew or English. Claude writes and runs the code, builds real parametric parts and assemblies, **checks every dimension and every fit with numbers, and only then says it's done.** No copying error messages back and forth.
 
@@ -86,27 +110,6 @@ flowchart LR
 
 SolidWorks' API is huge and full of traps. The skill packages every trap that broke a real build, with its fix, a library that handles them, and a method: ask for missing measurements first, print test coupons before the big part, verify everything. [More →](docs/how-it-works.md)
 
-## Quick start (5 minutes, no code)
-
-**You need:** a Windows PC with SolidWorks (2019 to 2025, Student Edition works) and a Claude account. Everything else is installed for you.
-
-1. Press **Windows key + R**, paste this line, press **Enter**:
-   ```
-   powershell -ExecutionPolicy Bypass -NoExit -c "irm https://raw.githubusercontent.com/YanirBarHazan/solsmith/main/install.ps1 | iex"
-   ```
-   *Or:* **Code → Download ZIP** on this page, extract it, double-click **`install.cmd`**.
-   On a work computer, read [Permissions and what it changes on your PC](#permissions-and-what-it-changes-on-your-pc) first: it has a line that installs a fixed, reviewed version.
-2. Wait for **Done** (it installs Python and Claude Code if missing, the skill, and the Claude tab).
-3. Open SolidWorks. The **Claude** tab appears in the Task Pane on the right. First time only: click **connect to Claude**.
-4. Type what you need, for example:
-   > *Design a wall bracket for a 40 mm pipe, two M5 screws, printable in PLA without supports.*
-
-   For a new design, Claude first asks a few short start questions (how much to verify, a review report, its understanding of your design). Then it builds. Small changes to an existing model (a value, a fillet, a rename) it just does.
-
-   The tab speaks Hebrew and English: switch with the flag at the top of the tab.
-
-Using Claude Code outside SolidWorks works too: the skill is in `%USERPROFILE%\.claude\skills\solidworks-api`, and on first use Claude checks that the tab is installed and fixes it if not. Step by step with pictures: [docs/getting-started.md](docs/getting-started.md).
-
 ## Permissions and what it changes on your PC
 
 Read this before installing on a work computer. For IT and security reviews: [docs/security](docs/security/README.md)
@@ -127,13 +130,14 @@ outside the project), but those are instructions to the model, not a lock. Use i
 you are comfortable with, and keep important CAD work under backup or version control. The tab loads no MCP
 servers and no web tools. Claude Code outside the tab keeps your own permission settings and prompts.
 
-**What the installer changes.** No admin rights, no registry, no SolidWorks add-in, nothing outside your user
-profile:
+**What the installer changes.** No SolidWorks add-in, no registry edits by our scripts, and nothing outside
+your user profile, with one possible exception (Git for Windows, below):
 
 | What | Where |
 |---|---|
 | Python 3.12, only if missing | winget, user scope |
 | Claude Code, only if missing | the official installer, `%USERPROFILE%\.local\bin` |
+| Git for Windows, only if missing (Claude Code runs its commands through it) | winget, per user when it can; otherwise Windows asks for permission |
 | `pywin32`, `numpy` | `pip install --user` |
 | The skill | `%USERPROFILE%\.claude\skills\solidworks-api` (an older copy moves to `~\.solidworks-api\backups\`) |
 | The tab's copy, chats, settings, logs | `%USERPROFILE%\.solidworks-api\` |
@@ -146,11 +150,11 @@ the tab and removes the sign-in shortcut), then delete the two folders above.
 install exactly the version you (or your IT) reviewed, pin a release:
 
 ```
-powershell -ExecutionPolicy Bypass -NoExit -c "$env:SW_INSTALL_REF='v2.7.0'; irm https://raw.githubusercontent.com/YanirBarHazan/solsmith/v2.7.0/install.ps1 | iex"
+powershell -ExecutionPolicy Bypass -NoExit -c "$env:SW_INSTALL_REF='v2.9.3'; irm https://raw.githubusercontent.com/YanirBarHazan/solsmith/v2.9.3/install.ps1 | iex"
 ```
 
 Or download `install.ps1` from the [releases page](https://github.com/YanirBarHazan/solsmith/releases),
-read it, and run `powershell -ExecutionPolicy Bypass -File install.ps1 -Ref v2.7.0`. `-Ref` takes a release tag,
+read it, and run `powershell -ExecutionPolicy Bypass -File install.ps1 -Ref v2.9.3`. `-Ref` takes a release tag,
 a branch or a commit.
 
 ## Other AI clients (MCP)
@@ -193,6 +197,8 @@ assets/                 images and the demo video
 
 ## Latest updates
 
+- **v2.9: bigger builds in the background, on fewer tokens.** Sub-assembly managers, a build plan checked before work starts, and a real "done" check for mechanisms; v2.9.3 runs scripts with Hebrew names. [Details](docs/changelog/2026-12-10-v2.9.md) · [v2.9.3](docs/changelog/2026-12-29-v2.9.3.md)
+- **v2.8: a steadier tab.** Built from two weeks of its own logs: fewer refused commands, a request stays on its document, no endless requests. [Details](docs/changelog/2026-12-09-v2.8.md)
 - **v2.7: Upgrade to Pro from the tab, no key.** A Pro card with an Upgrade button; pay with your email and Pro turns on on that PC by itself; a faster first reply. [Details](docs/changelog/2026-12-01-v2.7.md)
 - **v2.6: Free, Pro and Company plans.** The skill stays free; Pro adds sheet metal, exploded views, a 3D viewer, DFM, a manufacturing package and up to 8 agents. Claude says once per conversation that Pro exists, and never fakes a Pro feature without a licence. [Details](docs/changelog/2026-12-01-v2.6.md)
 - **v2.5: Parallel agents and an update notice.** Background agents build the parts of a bigger job at the same time on hidden documents, with a flow chart and pictures in the tab; the tab tells you when a new version is out and updates in one click; MCP server for any AI client. [Details](docs/changelog/2026-11-27-v2.5.md)
@@ -210,5 +216,10 @@ assets/                 images and the demo video
 SolidWorks is a trademark of Dassault Systèmes. This project is not affiliated with Dassault Systèmes or Anthropic.
 
 ## Feedback and custom versions
+
+<p align="center">
+  <a href="https://www.linkedin.com/in/yanir-hazan"><img src="https://img.shields.io/badge/Tried_it%3F_Tell_me_how_it_went-LinkedIn-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white" alt="Feedback on LinkedIn"></a>
+  <a href="https://www.linkedin.com/in/yanir-hazan"><img src="https://img.shields.io/badge/Custom_version_for_your_company-Let%27s_talk-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white" alt="Custom version for your company"></a>
+</p>
 
 Ideas, bugs, a story of what you built, or a company that wants this tuned to its own standards: **[Yanir Bar Hazan on LinkedIn](https://www.linkedin.com/in/yanir-hazan)**.

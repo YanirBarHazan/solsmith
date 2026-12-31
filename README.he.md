@@ -1,8 +1,8 @@
 <div dir="rtl">
 
-# קלוד × סולידוורקס
+# סולסמית'
 
-### מתארים את החלק. קלוד בונה אותו בסולידוורקס, מודד אותו ומוכיח שהוא עובד.
+### מתארים את החלק. קלוד בונה אותו בסולידוורקס, מודד אותו ומראה לך את המספרים.
 
 [![License: PolyForm Shield](https://img.shields.io/badge/license-PolyForm%20Shield-blue.svg)](LICENSE) [![Plans: Free | Pro | Company](https://img.shields.io/badge/plans-Free%20%7C%20Pro%20%7C%20Company-8A2BE2.svg)](PLANS.md)
 ![SolidWorks 2019 | 2025](https://img.shields.io/badge/SolidWorks-2019%20%7C%202025-red)
@@ -10,9 +10,10 @@
 ![Hebrew + English](https://img.shields.io/badge/language-Hebrew%20%7C%20English-blue)
 
 
-> **חינם לכולם, גם בעבודה.** צריך יותר? **Pro** מוסיף פחים, DXF לחלקים שטוחים, סימולציה וחבילת ייצור,
-> עם יכולות חדשות כל חודש. **גרסה לחברות** כוללת את התבניות והתקנים שלכם.
-> [השוואת חבילות](PLANS.md) · **[גרסה לחברה: דברו איתי בלינקדאין](https://www.linkedin.com/in/yanir-hazan)**
+> **חינם לכולם, גם בעבודה.** גרסת **Pro** מוסיפה פחים עם פריסה ל-DXF, מבטים מפוצצים וחבילת ייצור:
+> **14 ימים חינם, בלי כרטיס אשראי**, ישר מהלשונית. [השוואת חבילות](PLANS.md)
+>
+> **מתחילים כאן:** [מה צריך וכמה זה עולה](#מה-צריך-וכמה-זה-עולה) ← [התקנה](#התחלה-מהירה-5-דקות-בלי-קוד) ← לוחצים **בנה לי חלק לדוגמה**
 
 [English](README.md) · [מדריך למתחילים](docs/he/getting-started.md) · [איך זה עובד](docs/how-it-works.md) · [יומן עדכונים](docs/he/changelog/README.md) · [פרויקט לדוגמה](examples/desk-agent/README.md)
 
@@ -21,10 +22,38 @@
   <br><sub>קלוד בונה עמדת טלפון מתקפלת (3 חלקים + הרכבה) מתוך לשונית Claude בסולידוורקס, ואז משנה אותה במקום (זמני חשיבה קוצצו, מואץ). <a href="assets/demo/demo.mp4">לסרטון המלא</a></sub>
 </p>
 
-<p align="center">
-  <a href="https://www.linkedin.com/in/yanir-hazan"><img src="https://img.shields.io/badge/%D7%A0%D7%99%D7%A1%D7%99%D7%AA%3F_%D7%A1%D7%A4%D7%A8_%D7%9C%D7%99_%D7%90%D7%99%D7%9A_%D7%94%D7%99%D7%94-LinkedIn-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white" alt="Feedback on LinkedIn"></a>
-  <a href="https://www.linkedin.com/in/yanir-hazan"><img src="https://img.shields.io/badge/%D7%92%D7%A8%D7%A1%D7%94_%D7%9E%D7%95%D7%AA%D7%90%D7%9E%D7%AA_%D7%9C%D7%97%D7%91%D7%A8%D7%94_%D7%A9%D7%9C%D7%9A-%D7%91%D7%95%D7%90%D7%95_%D7%A0%D7%93%D7%91%D7%A8-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white" alt="Custom version for your company"></a>
-</p>
+## מה צריך וכמה זה עולה
+
+- **סולידוורקס:** גרסה 2019 עד 2025 ב-Windows, כולל גרסת הסטודנט. הרישיון שלך.
+- **חשבון Claude בתשלום:** תוכנית Pro, ‏Max, ‏Ultra, ‏Team או Enterprise, בתשלום ל-Anthropic ([המחירים שלהם](https://claude.com/pricing)). החשבון החינמי **לא מספיק**: הוא לא כולל את Claude Code, שמפעיל את הלשונית ([מקור](https://code.claude.com/docs/en/setup#authenticate)). העבודה בלשונית נספרת במגבלות השימוש של החשבון.
+- **סולסמית':** חינם, גם בעבודה. בלי הרשמה.
+- **גרסת Pro של סולסמית' (לא חובה):** 14 ימים חינם מהלשונית, בלי כרטיס אשראי. אחר כך מנוי, או שהיא נכבית לבד והגרסה החינמית נשארת. [מה כלול](PLANS.md)
+
+## התחלה מהירה (5 דקות, בלי קוד)
+
+1. לוחצים **מקש Windows + R**, מדביקים את השורה הזאת ולוחצים **Enter**:
+
+</div>
+
+```
+powershell -ExecutionPolicy Bypass -NoExit -c "irm https://raw.githubusercontent.com/YanirBarHazan/solsmith/main/install.ps1 | iex"
+```
+
+<div dir="rtl">
+
+   *או:* בעמוד הזה **Code ← Download ZIP**, מחלצים, ולוחצים פעמיים על **`install.cmd`**.
+   במחשב עבודה, קראו קודם את [הרשאות, ומה זה משנה במחשב](#הרשאות-ומה-זה-משנה-במחשב): יש שם שורה שמתקינה גרסה קבועה ובדוקה.
+
+2. מחכים ל-**Done**. ההתקנה מוסיפה את מה שחסר: פייתון, Claude Code, ‏Git for Windows, המיומנות ולשונית Claude. שורה עם `[!!]` אומרת מה לעשות.
+3. פותחים את סולידוורקס. הלשונית **Claude** מופיעה בחלונית המשימות מימין. בפעם הראשונה בלבד לוחצים **התחבר ל-Claude**.
+4. לוחצים **בנה לי חלק לדוגמה** ושולחים: אוגן קטן שנבנה מאפס ונמדד, בלי צורך בקובץ פתוח. אחר כך כותבים מה צריך, למשל:
+   > *תתכנן לי תושבת לקיר לצינור של 40 מ"מ, שני ברגי M5, להדפסה ב-PLA בלי תמיכות.*
+
+   בתכנון חדש קלוד שואל קודם כמה שאלות פתיחה קצרות: כמה לבדוק, האם להוציא דוח סקירה, ומה הוא הבין מהתכנון. ואז הוא בונה. שינוי קטן במודל קיים (ערך, פילט, שינוי שם) הוא פשוט מבצע.
+
+   הלשונית מדברת עברית ואנגלית: מחליפים בדגל שבראש הלשונית.
+
+אפשר לעבוד גם מ-Claude Code מחוץ לסולידוורקס. המיומנות נמצאת ב-`%USERPROFILE%\.claude\skills\solidworks-api`, ובשימוש הראשון קלוד בודק שהלשונית מותקנת ומתקן אם לא. מדריך מלא צעד אחרי צעד: [docs/he/getting-started.md](docs/he/getting-started.md).
 
 זו **מיומנות (skill) ל-[Claude Code](https://claude.com/claude-code)** שהופכת את קלוד למהנדס סולידוורקס על המחשב שלך. אומרים במילים מה צריך, בעברית או באנגלית. קלוד כותב ומריץ את הקוד, בונה חלקים והרכבות פרמטריים אמיתיים, **בודק כל מידה וכל התאמה במספרים, ורק אז אומר שסיים.** בלי להעתיק שגיאות הלוך וחזור.
 
@@ -89,34 +118,6 @@ flowchart LR
 
 ה-API של סולידוורקס ענק ומלא מלכודות. המיומנות אורזת כל מלכודת ששברה בנייה אמיתית, יחד עם הפתרון, ספרייה שמטפלת בהן, ושיטת עבודה: לשאול קודם על מידות חסרות, להדפיס חלקי ניסיון לפני החלק הגדול, ולבדוק הכל.
 
-## התחלה מהירה (5 דקות, בלי קוד)
-
-**צריך:** מחשב Windows עם סולידוורקס (2019 עד 2025, גם גרסת הסטודנט) וחשבון Claude. כל השאר מותקן לבד.
-
-1. לוחצים **מקש Windows + R**, מדביקים את השורה הזאת ולוחצים **Enter**:
-
-</div>
-
-```
-powershell -ExecutionPolicy Bypass -NoExit -c "irm https://raw.githubusercontent.com/YanirBarHazan/solsmith/main/install.ps1 | iex"
-```
-
-<div dir="rtl">
-
-   *או:* בעמוד הזה **Code ← Download ZIP**, מחלצים, ולוחצים פעמיים על **`install.cmd`**.
-   במחשב עבודה, קראו קודם את [הרשאות, ומה זה משנה במחשב](#הרשאות-ומה-זה-משנה-במחשב): יש שם שורה שמתקינה גרסה קבועה ובדוקה.
-
-2. מחכים ל-**Done**. ההתקנה מתקינה פייתון ו-Claude Code אם חסרים, את המיומנות ואת לשונית Claude.
-3. פותחים את סולידוורקס. הלשונית **Claude** מופיעה בחלונית המשימות מימין. בפעם הראשונה בלבד לוחצים **התחבר ל-Claude**.
-4. כותבים מה צריך, למשל:
-   > *תתכנן לי תושבת לקיר לצינור של 40 מ"מ, שני ברגי M5, להדפסה ב-PLA בלי תמיכות.*
-
-   בתכנון חדש קלוד שואל קודם כמה שאלות פתיחה קצרות: כמה לבדוק, האם להוציא דוח סקירה, ומה הוא הבין מהתכנון. ואז הוא בונה. שינוי קטן במודל קיים (ערך, פילט, שינוי שם) הוא פשוט מבצע.
-
-   הלשונית מדברת עברית ואנגלית: מחליפים בדגל שבראש הלשונית.
-
-אפשר לעבוד גם מ-Claude Code מחוץ לסולידוורקס. המיומנות נמצאת ב-`%USERPROFILE%\.claude\skills\solidworks-api`, ובשימוש הראשון קלוד בודק שהלשונית מותקנת ומתקן אם לא. מדריך מלא צעד אחרי צעד: [docs/he/getting-started.md](docs/he/getting-started.md).
-
 ## הרשאות, ומה זה משנה במחשב
 
 כדאי לקרוא לפני התקנה על מחשב עבודה.
@@ -135,12 +136,13 @@ powershell -ExecutionPolicy Bypass -NoExit -c "irm https://raw.githubusercontent
 קבצים שנוח לכם איתם, ושמרו עבודת CAD חשובה בגיבוי או בניהול גרסאות. הלשונית לא טוענת שרתי MCP ולא כלי
 אינטרנט. Claude Code מחוץ ללשונית שומר על הגדרות ההרשאות והשאלות הרגילות שלך.
 
-**מה ההתקנה משנה.** בלי הרשאות מנהל, בלי רישום (registry), בלי תוסף לסולידוורקס, ושום דבר מחוץ לפרופיל המשתמש:
+**מה ההתקנה משנה.** בלי תוסף לסולידוורקס, בלי שינויי registry מצד הסקריפטים שלנו, ושום דבר מחוץ לפרופיל המשתמש, עם חריג אפשרי אחד (Git for Windows, בטבלה):
 
 | מה | איפה |
 |---|---|
 | פייתון 3.12, רק אם חסר | winget, למשתמש בלבד |
 | Claude Code, רק אם חסר | המתקין הרשמי, `%USERPROFILE%\.local\bin` |
+| הרכיב Git for Windows, רק אם חסר (Claude Code מריץ דרכו פקודות) | winget, למשתמש בלבד כשאפשר; אחרת Windows יבקש אישור |
 | `pywin32`, `numpy` | `pip install --user` |
 | המיומנות | `%USERPROFILE%\.claude\skills\solidworks-api` (עותק ישן עובר ל-`~\.solidworks-api\backups\`) |
 | העותק של הלשונית, שיחות, הגדרות, יומנים | `%USERPROFILE%\.solidworks-api\` |
@@ -155,13 +157,13 @@ powershell -ExecutionPolicy Bypass -NoExit -c "irm https://raw.githubusercontent
 </div>
 
 ```
-powershell -ExecutionPolicy Bypass -NoExit -c "$env:SW_INSTALL_REF='v2.7.0'; irm https://raw.githubusercontent.com/YanirBarHazan/solsmith/v2.7.0/install.ps1 | iex"
+powershell -ExecutionPolicy Bypass -NoExit -c "$env:SW_INSTALL_REF='v2.9.3'; irm https://raw.githubusercontent.com/YanirBarHazan/solsmith/v2.9.3/install.ps1 | iex"
 ```
 
 <div dir="rtl">
 
 או מורידים את `install.ps1` מ[עמוד הגרסאות](https://github.com/YanirBarHazan/solsmith/releases),
-קוראים אותו ומריצים `powershell -ExecutionPolicy Bypass -File install.ps1 -Ref v2.7.0`. ‏`-Ref` מקבל תגית גרסה,
+קוראים אותו ומריצים `powershell -ExecutionPolicy Bypass -File install.ps1 -Ref v2.9.3`. ‏`-Ref` מקבל תגית גרסה,
 ענף או commit.
 
 ## לקוחות AI אחרים (MCP)
@@ -202,6 +204,8 @@ python -m pip install --user mcp
 
 ## עדכונים אחרונים
 
+- **גרסה 2.9: בניות גדולות ברקע, בפחות טוקנים.** מנהל לכל תת הרכבה, תוכנית בנייה שנבדקת לפני שמתחילים, ובדיקת "גמור" אמיתית למנגנונים. גרסה 2.9.3 מריצה סקריפטים עם שמות בעברית. [פירוט באנגלית](docs/changelog/2026-12-10-v2.9.md)
+- **גרסה 2.8: לשונית יציבה יותר.** נבנתה מתוך שבועיים של יומנים: פחות פקודות שנחסמות, בקשה נשארת על המסמך שלה, ואין בקשות שלא נגמרות. [פירוט באנגלית](docs/changelog/2026-12-09-v2.8.md)
 - **גרסה 2.7: שדרוג ל-Pro מהלשונית, בלי מפתח.** כרטיס Pro עם כפתור שדרוג; משלמים עם המייל ו-Pro נפתח במחשב לבד; תשובה ראשונה מהירה יותר. [פירוט](docs/he/changelog/2026-12-01-v2.7.md)
 - **גרסה 2.6: תוכניות חינם, Pro וחברות.** הסקיל נשאר חינמי; Pro מוסיף פח, מבטים מפוצצים, מציג תלת-ממד, DFM, חבילת ייצור ועד 8 סוכנים. Claude מזכיר פעם אחת בשיחה ש-Pro קיים, ולא עוקף יכולת Pro בלי רישיון. [פירוט](docs/he/changelog/2026-12-01-v2.6.md)
 - **גרסה 2.5: סוכנים במקביל והודעת עדכון.** סוכנים ברקע בונים את חלקי עבודה גדולה באותו זמן על מסמכים מוסתרים, עם תרשים זרימה ותמונות בלשונית; הלשונית מודיעה כשיוצאת גרסה חדשה ומעדכנת בלחיצה; שרת MCP לכל לקוח AI. [פירוט](docs/he/changelog/2026-11-27-v2.5.md)
@@ -219,6 +223,11 @@ python -m pip install --user mcp
 SolidWorks הוא סימן מסחרי של Dassault Systèmes. אין לפרויקט קשר ל-Dassault Systèmes או ל-Anthropic.
 
 ## משוב וגרסאות מותאמות
+
+<p align="center">
+  <a href="https://www.linkedin.com/in/yanir-hazan"><img src="https://img.shields.io/badge/%D7%A0%D7%99%D7%A1%D7%99%D7%AA%3F_%D7%A1%D7%A4%D7%A8_%D7%9C%D7%99_%D7%90%D7%99%D7%9A_%D7%94%D7%99%D7%94-LinkedIn-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white" alt="Feedback on LinkedIn"></a>
+  <a href="https://www.linkedin.com/in/yanir-hazan"><img src="https://img.shields.io/badge/%D7%92%D7%A8%D7%A1%D7%94_%D7%9E%D7%95%D7%AA%D7%90%D7%9E%D7%AA_%D7%9C%D7%97%D7%91%D7%A8%D7%94_%D7%A9%D7%9C%D7%9A-%D7%91%D7%95%D7%90%D7%95_%D7%A0%D7%93%D7%91%D7%A8-0A66C2?style=for-the-badge&logo=linkedin&logoColor=white" alt="Custom version for your company"></a>
+</p>
 
 רעיונות, באגים, משהו שבנית איתו, או חברה שרוצה גרסה מותאמת לתקנים שלה: **[יניר בר חזן בלינקדאין](https://www.linkedin.com/in/yanir-hazan)**.
 

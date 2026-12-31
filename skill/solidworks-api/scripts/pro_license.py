@@ -5,6 +5,7 @@
     python pro_license.py deactivate        # frees this PC's slot (a key works on 2 PCs)
     python pro_license.py banner            # one line for Claude at the start of a conversation (3 s max)
     python pro_license.py buy you@mail.com  # keyless: ask Pro for THIS PC, pay with that email, it turns on by itself
+    python pro_license.py trial you@mail.com   # 14 days of Pro on THIS PC, no payment, once per person and PC
     python pro_license.py claim             # look once whether the payment arrived (the tab polls this)
     python pro_license.py apply-update      # the user's OK: a downloaded, verified Pro update replaces the old one
 
@@ -23,6 +24,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import math
 import os
 import platform
 import shutil
@@ -32,6 +34,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from datetime import datetime
 from pathlib import Path
 
 import policy
@@ -106,8 +109,11 @@ def protect_key(key: str) -> dict:
 
 def unprotect_key(cfg: dict) -> str | None:
     if cfg.get("key_dpapi"):
-        raw = _dpapi(base64.b64decode(cfg["key_dpapi"]), False)
-        return raw.decode() if raw else None
+        try:
+            raw = _dpapi(base64.b64decode(cfg["key_dpapi"]), False)
+        except (ValueError, TypeError):
+            raw = None
+        return raw.decode("utf-8", "replace") if raw else None
     return cfg.get("key")
 
 
@@ -116,11 +122,13 @@ def load() -> dict:
         cfg = json.loads(_config_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         cfg = {}
+    if not isinstance(cfg, dict):
+        cfg = {}
     if cfg.get("key_dpapi"):          # written by the security hardening (PR #15): Pro stayed off here without this
         key = unprotect_key(cfg)
-        cfg.pop("key_dpapi", None)
-        if key:
+        if key:                       # not readable right now: the sealed key stays in the file, save() keeps it
             cfg["key"] = key
+            cfg.pop("key_dpapi", None)
     m = machine_hash()
     if cfg.get("machine") and cfg["machine"] != m:    # the file came from another PC: nothing of it counts here
         cfg = {"machine": m}
@@ -134,8 +142,22 @@ def save(cfg: dict) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
     out = {k: v for k, v in cfg.items() if k != "key"}
     if cfg.get("key"):
+        out.pop("key_dpapi", None)
         out.update(protect_key(cfg["key"]))
-    p.write_text(json.dumps(out, indent=2), encoding="utf-8")
+    # in one step: a crash or a second writer never leaves half a file (= a lost licence)
+    tmp = p.with_name(f"{p.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(json.dumps(out, indent=2), encoding="utf-8")
+        for attempt in range(5):
+            try:
+                os.replace(tmp, p)
+                break
+            except PermissionError:                    # antivirus / a reader holds it for a moment
+                if attempt == 4:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def device_name() -> str | None:
@@ -152,6 +174,18 @@ def device_id(cfg: dict) -> str:
     if not cfg.get("device_id"):
         cfg["device_id"] = "m-" + (cfg.get("machine") or machine_hash())
     return cfg["device_id"]
+
+
+# The answers that really mean "no Pro here". Everything else (a server error, a rate limit, a company proxy's page) says
+# nothing about the licence: the PC goes on with what it has, like without a connection.
+NO_PRO = {"invalid_key", "device_limit", "subscription_required"}
+CLAIM_OVER = ("done", "expired", "unknown_claim", "none")     # the claim statuses after which polling makes no sense
+
+
+def definite_no(r: dict) -> bool:
+    if r.get("ok"):
+        return r.get("pro") is False
+    return r.get("error") in NO_PRO
 
 
 def claim_start(email: str, timeout: float = 10) -> dict:
@@ -178,6 +212,7 @@ def claim_poll(timeout: float = 10) -> dict:
     if st == "done" and r.get("key"):
         cfg["key"], cfg["token"] = r["key"], r.get("token")
         cfg["last_state"] = r.get("state")
+        cfg["plan"], cfg["paid_until"] = r.get("plan"), r.get("paid_until")
         for k in ("claim", "claim_at"):
             cfg.pop(k, None)
         save(cfg)
@@ -186,11 +221,63 @@ def claim_poll(timeout: float = 10) -> dict:
         except (urllib.error.URLError, OSError):
             pass
         return {"ok": True, "status": "done", "plan": r.get("plan"), "paid_until": r.get("paid_until")}
-    if st in ("expired", "unknown_claim", "done"):     # nothing more will come for this claim
+    if st == "done":                                   # picked up before (the server gives a used key only once)
+        has = bool(cfg.get("key"))
+        for k in ("claim", "claim_at"):
+            cfg.pop(k, None)
+        save(cfg)
+        return {"ok": has, "status": "done" if has else "expired"}
+    if st in ("expired", "unknown_claim"):             # nothing more will come for this claim
         for k in ("claim", "claim_at"):
             cfg.pop(k, None)
         save(cfg)
     return {"ok": bool(r.get("ok")), "status": st}
+
+
+def trial_start(email: str, timeout: float = 15) -> dict:
+    """14 days of Pro on THIS PC, no payment. -> {'ok', 'status': 'done' | 'trial_used' | 'already_licensed' |
+    'invalid_email' | 'too_many' | 'unavailable', 'paid_until'}. The key is saved here, never returned or printed."""
+    cfg = load()
+    if cached_pro(cfg):                                # never replace a licence that works
+        return {"ok": False, "status": "already_licensed"}
+    status, r = _post("/v1/trial", {"email": email.strip().lower(), "device_id": device_id(cfg),
+                                    "device_name": device_name()}, timeout=timeout)
+    if not r.get("ok") or not r.get("key"):
+        err = "too_many" if status == 429 else r.get("error")
+        known = ("trial_used", "already_licensed", "invalid_email", "too_many")
+        if err == "trial_used":                        # the tab stops offering what the server refuses
+            cfg["trial_used"] = True
+            save(cfg)
+        return {"ok": False, "status": err if err in known else "unavailable"}
+    cfg.update(key=r["key"], token=r.get("token"), last_state="active", plan="trial", paid_until=r.get("paid_until"),
+               trial_used=True)
+    save(cfg)
+    try:
+        sync_bundle(cfg)
+    except (urllib.error.URLError, OSError):
+        pass                                           # fetched at the next start
+    return {"ok": True, "status": "done", "plan": "trial", "paid_until": r.get("paid_until")}
+
+
+def trial_info(cfg: dict | None = None) -> dict | None:
+    """This PC's trial, from the saved file only (no network): {'active', 'days_left', 'until'}; None when the licence
+    here is not a trial. days_left counts a started day as a whole one: 14 on the first day, 1 on the last."""
+    cfg = cfg if cfg is not None else load()
+    if cfg.get("plan") != "trial" or not cfg.get("paid_until"):
+        return None
+    try:
+        end = datetime.fromisoformat(str(cfg["paid_until"]).replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
+    left = end - time.time()
+    return {"active": left > 0 and cfg.get("last_state") != "expired", "days_left": max(0, math.ceil(left / 86400)),
+            "until": time.strftime("%Y-%m-%d", time.localtime(end))}
+
+
+def trial_open(cfg: dict | None = None) -> bool:
+    """May the tab offer the 14 days here? Not after a trial or a licence on this PC (the server has the last word)."""
+    cfg = cfg if cfg is not None else load()
+    return not (cfg.get("trial_used") or cfg.get("key"))
 
 
 def buy(email: str, wait_min: int = 30) -> int:
@@ -215,7 +302,7 @@ def buy(email: str, wait_min: int = 30) -> int:
         if p["status"] == "done":
             print(f"Pro is active on this PC (paid until {str(p.get('paid_until'))[:10]}).")
             return 0
-        if p["status"] not in ("pending", "ready"):
+        if p["status"] in CLAIM_OVER:
             print(f"Stopped: {p['status']}")
             return 1
     return 2
@@ -227,12 +314,20 @@ def _post(path: str, body: dict, timeout: float = 10) -> tuple[int, dict]:  # no
     req = urllib.request.Request(SERVER + path, data=json.dumps(body).encode(), headers={"content-type": "application/json", "user-agent": USER_AGENT})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.status, json.loads(r.read() or b"{}")
+            raw = r.read()
+            try:
+                out = json.loads(raw or b"{}")
+            except ValueError:                         # a proxy's or hotel's sign-in page, not our server
+                out = None
+            return (r.status, out) if isinstance(out, dict) else (599, {"error": "not_our_server"})
     except urllib.error.HTTPError as e:
         try:
-            return e.code, json.loads(e.read() or b"{}")
-        except ValueError:
-            return e.code, {"error": f"http_{e.code}"}
+            out = json.loads(e.read() or b"{}")
+            if isinstance(out, dict):
+                return e.code, out
+        except (ValueError, OSError):
+            pass
+        return e.code, {"error": f"http_{e.code}"}
 
 
 def _token_payload(token: str | None) -> dict | None:
@@ -277,7 +372,17 @@ def remove_bundle() -> None:
     shutil.rmtree(PENDING_DIR, ignore_errors=True)
 
 
-def _write_bundle(folder: Path, files: dict) -> None:
+VERSION_FILE = "BUNDLE_VERSION"      # inside the bundle: two copies of the skill on one PC each know their own version
+
+
+def _version_of(folder: Path, recorded: str | None) -> str | None:
+    try:
+        return (folder / VERSION_FILE).read_text(encoding="utf-8").strip() or recorded
+    except OSError:
+        return recorded                                # written before the file existed
+
+
+def _write_bundle(folder: Path, files: dict, version: str | None = None) -> None:
     shutil.rmtree(folder, ignore_errors=True)
     for rel, text in files.items():
         dest = (folder / rel).resolve()
@@ -287,13 +392,16 @@ def _write_bundle(folder: Path, files: dict) -> None:
         # newline="": the server sends CRLF and text mode made it CR CR LF, which breaks every backslash line
         # continuation (2026-12-08: pro/drawing_read.py did not compile on Windows)
         dest.write_text(text.replace("\r\n", "\n"), encoding="utf-8", newline="")
+    if version:
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / VERSION_FILE).write_text(str(version), encoding="utf-8")
 
 
 def _files_of(folder: Path) -> dict:
     out = {}
     if folder.is_dir():
         for p in folder.rglob("*"):
-            if p.is_file() and "__pycache__" not in p.parts:
+            if p.is_file() and "__pycache__" not in p.parts and p.name != VERSION_FILE:
                 out[p.relative_to(folder).as_posix()] = hashlib.sha256(p.read_bytes()).hexdigest()
     return out
 
@@ -309,13 +417,30 @@ def pending_update(cfg: dict | None = None) -> dict | None:
             "added": sorted(k for k in new if k not in old), "removed": sorted(k for k in old if k not in new)}
 
 
+def _swap_in(folder: Path) -> None:
+    """`folder` becomes the installed bundle. The old one is moved aside first and comes back if the move fails, so a
+    file held open by another program never leaves half a Pro behind."""
+    old = PRO_DIR.with_name("pro.old")
+    shutil.rmtree(old, ignore_errors=True)
+    if PRO_DIR.exists():
+        if old.exists():                               # a locked leftover: use a free name
+            old = PRO_DIR.with_name(f"pro.old-{uuid.uuid4().hex[:8]}")
+        PRO_DIR.rename(old)
+    try:
+        folder.rename(PRO_DIR)
+    except OSError:
+        if old.exists():
+            old.rename(PRO_DIR)
+        raise
+    shutil.rmtree(old, ignore_errors=True)
+
+
 def apply_pending(cfg: dict | None = None) -> str:
     """The user said yes: the waiting Pro bundle replaces the installed one. -> 'updated' | 'none'."""
     cfg = cfg if cfg is not None else load()
     if not pending_update(cfg):
         return "none"
-    shutil.rmtree(PRO_DIR, ignore_errors=True)
-    PENDING_DIR.rename(PRO_DIR)
+    _swap_in(PENDING_DIR)
     cfg["bundle_version"] = cfg.pop("bundle_pending")
     save(cfg)
     return "updated"
@@ -352,29 +477,30 @@ def sync_bundle(cfg: dict, timeout: float = 20) -> str:
     of a damaged copy are written at once -> 'updated'. A newer version is downloaded, verified and kept aside in
     pro.pending -> 'pending'; the tab asks, and apply_pending() puts it in place. 'current' / an error otherwise."""
     installed = (PRO_DIR / "PRO.md").exists() and not _bundle_damaged()
-    have = cfg.get("bundle_version") if installed else None
+    have = _version_of(PRO_DIR, cfg.get("bundle_version")) if installed else None
     if installed and cfg.get("bundle_pending") and (PENDING_DIR / "PRO.md").exists():
-        have = cfg["bundle_pending"]                   # already waiting: nothing more to fetch unless it changed again
+        have = _version_of(PENDING_DIR, cfg["bundle_pending"])   # already waiting: nothing more to fetch unless it changed again
     status, r = _post("/v1/bundle", {"key": cfg["key"], "device_id": device_id(cfg), "have": have},
                       timeout=timeout)
     if status != 200:
-        if status in (402, 403, 404):
+        if definite_no(r):
             remove_bundle()
         return r.get("error") or f"http_{status}"
     if r.get("current"):
-        return "pending" if have and have == cfg.get("bundle_pending") else "current"
+        waiting = (PENDING_DIR / "PRO.md").exists() and cfg.get("bundle_pending")
+        return "pending" if waiting and have == _version_of(PENDING_DIR, waiting) else "current"
     why = bundle_problem(r)
     if why:
         return why                                     # keep what is installed; write nothing that was not signed
     if installed:                                      # a newer version: set aside until the user says yes
-        _write_bundle(PENDING_DIR, r["files"])
+        _write_bundle(PENDING_DIR, r["files"], r["version"])
         cfg["bundle_pending"] = r["version"]
         save(cfg)
         return "pending"
     tmp = PRO_DIR.with_name("pro.new")
-    _write_bundle(tmp, r["files"])
-    remove_bundle()
-    tmp.rename(PRO_DIR)
+    _write_bundle(tmp, r["files"], r["version"])
+    shutil.rmtree(PENDING_DIR, ignore_errors=True)
+    _swap_in(tmp)
     cfg["bundle_version"] = r["version"]
     cfg.pop("bundle_pending", None)
     save(cfg)
@@ -389,19 +515,27 @@ def check(cfg: dict | None = None, timeout: float = 10) -> dict:
     try:
         status, r = _post("/v1/check", {"key": cfg["key"], "device_id": device_id(cfg), "device_name": device_name()},
                           timeout=timeout)
+        reached = bool(r.get("ok")) or definite_no(r)
     except (urllib.error.URLError, OSError):
+        reached = False
+    if not reached:                                    # no answer, or one that says nothing about the licence
         payload = _token_payload(cfg.get("token"))
         ok = bool(payload and payload.get("exp", 0) / 1000 > time.time())
         return {"pro": ok, "state": "offline" if ok else "offline_expired", "source": "offline",
                 "valid_until": time.strftime("%Y-%m-%d", time.localtime(payload["exp"] / 1000)) if payload else None}
+    if definite_no(r):                                 # device_limit also reports the licence's own state: not this PC's
+        r["pro"] = False
     r.setdefault("pro", False)
     r["source"] = "online"
     if r.get("token"):
         cfg["token"] = r["token"]
-    elif not r["pro"]:
+    elif definite_no(r):
         cfg.pop("token", None)
         remove_bundle()
     cfg["last_state"] = r.get("state") or r.get("error")
+    for k in ("plan", "paid_until"):                   # what the tab shows without asking the server again
+        if r.get(k):
+            cfg[k] = r[k]
     save(cfg)
     return r
 
@@ -420,7 +554,18 @@ def _register_mcp(cfg: dict) -> str:
 
 def activate(key: str) -> int:
     cfg = load()
-    cfg["key"] = key.strip().upper()
+    new = key.strip().upper()
+    other = bool(cfg.get("key")) and cfg["key"] != new
+    if other:                                          # a mistyped key must not cost the working licence on this PC
+        try:
+            _, seen = _post("/v1/check", {"key": new, "device_id": device_id(cfg), "device_name": device_name()})
+        except (urllib.error.URLError, OSError):
+            seen = {"error": "offline"}
+        if not (seen.get("ok") and seen.get("pro")):
+            print(f"That key cannot be used ({seen.get('error') or seen.get('state')}). "
+                  "The licence that is already on this PC was kept.")
+            return 1
+    cfg["key"] = new
     r = check(cfg)
     if not r.get("ok"):
         msg = {"invalid_key": "Key not recognised. Check it, or contact support.",
@@ -450,7 +595,7 @@ def deactivate() -> int:
     claude = shutil.which("claude")
     if claude:
         subprocess.run([claude, "mcp", "remove", "--scope", "user", "swpro"], capture_output=True)
-    for k in ("key", "token", "last_state", "bundle_version", "bundle_pending"):
+    for k in ("key", "token", "last_state", "bundle_version", "bundle_pending", "plan", "paid_until"):
         cfg.pop(k, None)
     remove_bundle()
     save(cfg)
@@ -469,7 +614,7 @@ def banner(timeout: float = 3) -> str:
         return "PRO: off (company policy). Do not offer Pro or upgrades."
     try:
         cfg = load()
-        if not cfg.get("key") and cfg.get("claim"):
+        if cfg.get("claim"):                           # also with a key here: a trial user who has just paid
             try:
                 if claim_poll(timeout=timeout)["status"] == "done":
                     cfg = load()
@@ -477,7 +622,8 @@ def banner(timeout: float = 3) -> str:
                 pass
         if not cfg.get("key"):
             waiting = " Waiting for the payment of " + cfg["claim_email"] + "." if cfg.get("claim") else ""
-            return f"PRO: not active.{waiting} {PRO_PITCH}. Buy: {PAY_URL} Plans: {PLANS_URL}"
+            free = " 14 days free, no card: the tab's Pro card." if trial_open(cfg) else ""
+            return f"PRO: not active.{waiting}{free} {PRO_PITCH}. Buy: {PAY_URL} Plans: {PLANS_URL}"
         r = check(cfg, timeout=timeout)
         if r.get("pro"):
             note = ""
@@ -490,6 +636,9 @@ def banner(timeout: float = 3) -> str:
                     note = ", features not refreshed (offline)"
             if r.get("state") == "grace":
                 note += f"; PAYMENT MISSED - Pro stops on {str(r.get('grace_until'))[:10]}, renew: {PLANS_URL}"
+            t = trial_info(cfg)
+            if t and t["active"]:
+                note += f"; free trial, ends {t['until']}"
             have = "pro/PRO.md" if (PRO_DIR / "PRO.md").exists() else "bundle missing - run pro_license.py status online"
             return f"PRO: active ({r.get('plan', 'pro')}, {r.get('state')}{note}). Read {have} before a Pro task."
         return f"PRO: not active ({r.get('state') or r.get('error')}). {PRO_PITCH}. Renew: {PAY_URL} Plans: {PLANS_URL}"
@@ -504,6 +653,14 @@ def main(argv: list[str]) -> int:
         return deactivate()
     if len(argv) >= 2 and argv[0] == "buy":
         return buy(argv[1])
+    if len(argv) >= 2 and argv[0] == "trial":
+        r = trial_start(argv[1])
+        print(f"Pro is on, on this PC, free until {str(r.get('paid_until'))[:10]}." if r["ok"] else
+              {"trial_used": "The free trial was already used with this email or on this PC.",
+               "already_licensed": "This email or this PC already has Pro.",
+               "invalid_email": "That email does not look right.",
+               "too_many": "Too many tries - wait a minute."}.get(r["status"], "The trial could not be started now."))
+        return 0 if r["ok"] else 1
     if argv[:1] == ["apply-update"]:                  # the user's OK for a waiting Pro update (the tab asks)
         print(apply_pending())
         return 0

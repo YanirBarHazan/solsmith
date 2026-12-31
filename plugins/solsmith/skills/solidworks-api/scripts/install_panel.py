@@ -2,6 +2,7 @@
 
     python install_panel.py            install / update, start the tab now, start it at every Windows sign-in
     python install_panel.py --check    only report: installed version, watcher running, Claude Code found
+    python install_panel.py --ensure   start the installed tab when none runs (after an update that failed)
     python install_panel.py --remove   stop the tab and remove the sign-in shortcut (files stay)
 
 What it does (no admin rights, nothing outside the user's profile):
@@ -114,7 +115,11 @@ def copy_app():
         return []
     tmp = APP + ".new"
     shutil.rmtree(tmp, ignore_errors=True)
-    shutil.copytree(SKILL, tmp, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    shutil.copytree(SKILL, tmp, ignore=shutil.ignore_patterns("__pycache__", "*.pyc", "pro.new", "pro.old*"))
+    for name in ("pro", "pro.pending"):                 # Pro lives beside the tab: an update of the free part keeps it
+        mine = os.path.join(APP, name)
+        if os.path.isdir(mine) and not os.path.exists(os.path.join(tmp, name)):
+            shutil.copytree(mine, os.path.join(tmp, name), ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     for old in glob.glob(APP + ".old-*"):              # leftovers of earlier updates, once nothing holds them
         shutil.rmtree(old, ignore_errors=True)
     if not os.path.exists(APP):
@@ -129,7 +134,11 @@ def copy_app():
             time.sleep(1 + attempt)
     else:
         return _overwrite(tmp, APP)
-    os.replace(tmp, APP)
+    try:
+        os.replace(tmp, APP)
+    except OSError:                                     # antivirus holds the new copy: never leave APP missing
+        os.replace(aside, APP)
+        return _overwrite(tmp, APP)
     shutil.rmtree(aside, ignore_errors=True)            # best effort; the next update retries
     return []
 
@@ -201,6 +210,9 @@ def check():
     say(os.path.exists(STARTUP), "starts at Windows sign-in" if os.path.exists(STARTUP) else "no sign-in shortcut")
     c = find_claude()
     say(bool(c), f"Claude Code: {c or 'not found'}")
+    import gitbash
+    b = gitbash.find()
+    say(bool(b), f"Git Bash: {b}" if b else f"Git for Windows not found: the tab cannot build without it ({gitbash.DOWNLOAD})")
     try:                                   # licence line for SKILL.md Step 0 C (never fails the check)
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         import pro_license
@@ -210,12 +222,28 @@ def check():
     return 0 if running and mark.get("version") == version(SKILL) else 1
 
 
+def ensure():
+    """After an update: the new tab runs already, or the old one is started again. Changes no files."""
+    if panel_processes():
+        return 0
+    if not os.path.exists(os.path.join(APP, "scripts", "swpanel_taskpane.py")):
+        return 1
+    if os.path.exists(STOP):
+        os.remove(STOP)
+    ok = start_watcher()
+    say(ok, f"the installed tab was started again (version {version(APP)})" if ok else
+        "tab watcher did not start: see ~/.solidworks-api/swpanel/taskpane.log")
+    return 0 if ok else 1
+
+
 def main():
     if os.name != "nt":
         say(False, "Windows only (SolidWorks)")
         return 2
     if "--check" in sys.argv:
         return check()
+    if "--ensure" in sys.argv:
+        return ensure()
     if "--remove" in sys.argv:
         n = stop_old()
         if os.path.exists(STARTUP):
@@ -253,7 +281,7 @@ def main():
         print("NEXT SolidWorks is open: the Claude tab appears in the Task Pane (right side) within ~10 s.")
     else:
         print("NEXT Open SolidWorks: the Claude tab appears in the Task Pane (right side) ~10 s after it starts.")
-    print("NEXT First time only: click the 'connect to Claude' button in the tab.")
+    print("NEXT First time only: click 'Sign in to Claude' in the tab (a paid Claude account).")
     return 0 if ok else 1
 
 

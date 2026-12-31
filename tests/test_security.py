@@ -68,8 +68,21 @@ def test_policy_defaults_and_file(tmp_path, monkeypatch):
     assert p["pro"] is False                      # honoured
     assert p["update_check"] is True              # wrong type: ignored, default stays
     assert "unknown" not in p
-    f.write_text("{broken", encoding="utf-8")
-    assert policy.load() == policy.DEFAULTS
+    for broken in ("{broken", "[]", ""):          # the company meant to restrict something: everything off, not on
+        f.write_text(broken, encoding="utf-8")
+        assert policy.load() == dict.fromkeys(policy.DEFAULTS, False)
+
+
+def test_the_company_policy_cannot_be_swapped_by_a_user(tmp_path, monkeypatch):
+    monkeypatch.setattr(policy, "_program_data", lambda: str(tmp_path))
+    mine = tmp_path / "mine.json"
+    mine.write_text("{}", encoding="utf-8")
+    monkeypatch.setenv("SWPOLICY_FILE", str(mine))
+    assert policy.path() == str(mine)             # no company file: a developer's test file counts
+    real = tmp_path / "ClaudeSolidWorks" / "policy.json"
+    real.parent.mkdir()
+    real.write_text(json.dumps({"pro": False}), encoding="utf-8")
+    assert policy.path() == str(real) and not policy.allowed("pro")
 
 
 def test_policy_turns_licence_server_off(tmp_path, monkeypatch):

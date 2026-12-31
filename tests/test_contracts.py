@@ -53,7 +53,8 @@ def test_panel_prompt_lists_every_user_command():
     p = src("swpanel/PANEL_PROMPT.md")
     for name in contract.COMMANDS:
         if name != "ping":
-            assert re.search(rf'"\{{SWX\}}" {name}\b', p), f"PANEL_PROMPT.md misses the {name} command"
+            assert re.search(rf"^    swx {name}\b", p, re.M), f"PANEL_PROMPT.md misses the {name} command"
+    assert '`swx X` below stands for `python "{SWX}" X`' in p      # how the short lines are to be written out
 
 
 @pytest.mark.parametrize("cmd,args", [
@@ -224,3 +225,18 @@ def test_contract_accepts_action_commands(cmd, args):
 def test_contract_rejects_bad_action_commands(cmd, args):
     with pytest.raises(contract.ContractError):
         contract.check(cmd, args)
+
+
+def test_every_option_the_worker_reads_is_in_the_contract():
+    """2026-12-30: `asm_check --travel` was in the worker, the client's help and the agents' prompt, but not in the
+    contract - so every call was refused as an unknown option, and the live suite's dry run found it."""
+    tree = ast.parse(src("scripts/swpanel_worker.py"))
+    worker = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Worker")
+    for f in worker.body:
+        if not isinstance(f, ast.FunctionDef) or f.name not in contract.COMMANDS or f.name == "gate":
+            continue                    # gate builds the arguments of other commands: those options are not its own
+        doc = ast.get_docstring(f, clean=False)
+        read = {n.value for n in ast.walk(f) if isinstance(n, ast.Constant) and isinstance(n.value, str)
+                and re.fullmatch(r"--[a-z][a-z0-9-]*", n.value) and n.value != doc}
+        known = {a["name"] for a in contract.COMMANDS[f.name]["args"]}
+        assert read <= known, f"{f.name}: {sorted(read - known)} not in the contract"

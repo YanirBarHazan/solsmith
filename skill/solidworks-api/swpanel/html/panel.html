@@ -80,6 +80,8 @@
          padding: 7px 9px; border-radius: 10px; border: 1px solid #2c313b; background: #1a1d24; color: #e8ebf0;
          cursor: pointer; font-size: 12px; }
   .stc:hover { border-color: #4d7cff; }
+  /* nobody has written here yet: one part from nothing, no open file needed */
+  #firstpart { display: block; width: 100%; height: auto; margin: 0 0 12px 0; border-color: #4d7cff; background: #161d30; }
   #show { display: none; margin: 0 0 9px 0; padding: 9px 11px 11px; border: 1px solid #4d7cff; border-radius: 10px; background: #1a1d24; }
   #show .oh { font-size: 12px; font-weight: 600; color: #e8ebf0; margin: 3px 0 5px; }
   #show .od { font-size: 11px; line-height: 1.4; color: #a1a9b6; margin: 5px 0 9px; }
@@ -379,12 +381,19 @@
   function foc(on) { document.getElementById('pill').className = on ? 'focus' : ''; }
   // quick prompts: fill the box (the user can edit before sending)
   function ask(t) { var r = document.getElementById('req'); r.value = t; r.focus(); }
+  // a starter that needs Pro: fill the box, and let Python show the offer when Pro is not on here
+  function askStart(i) { var s = L[cur].starters[i]; ask(s[2]); if (s[3]) { act('pro_hint'); } }
+  // the n-th Pro starter (buttons under "Pro is on"; names: Bridge.PRO_STARTS)
+  function askPro(n) { var s = L[cur].starters, i; for (i = 0; i < s.length; i++) { if (s[i][3] && n-- === 0) { ask(s[i][2]); return; } } }
 
   // Two languages. Python keeps the same choice in settings.json ("lang") and opens the page as panel.html#he / #en
   // (plus "-intro" until the short tour was seen once). Keys here = the static labels; swpanel_taskpane.py TXT holds
   // the lines Python writes into the chat. Keep the two blocks with the same keys (tests/test_panel_text.py).
   var L = {
     he: { dir: 'rtl', title: 'סולסמית\'', folder: 'תיקיית שמירה', newchat: 'שיחה חדשה', file: 'צרף קובץ', paste: 'הדבק תמונה או קובץ', drop: 'שחרר כאן כדי לצרף',
+          first: ['בנה לי חלק לדוגמה', 'אוגן מאלומיניום, מאפס. בלחיצה הבקשה נכתבת למטה, ואז שולחים',
+                  'בנה חלק חדש לדוגמה: אוגן עגול מאלומיניום 6061, קוטר 100 מ"מ, עובי 12 מ"מ, קדח מרכזי 40 מ"מ, שישה חורים עוברים 9 מ"מ על קוטר 75 מ"מ, פאזה 1 מ"מ בשפה. אימות מהיר, בלי דוח. אלה כל הנתונים, אין צורך בשאלות פתיחה. בסוף הראה לי את המספרים שנמדדו.'],
+          mpro: 'מנוי Pro וניסיון חינם',
           menu: 'עוד', pro: 'פרו', privacy: 'פרטיות ואבטחה', hist: 'שיחות קודמות', recent: 'שיחות אחרונות', logout: 'התנתק מ-Claude',
           closetab: 'סגור את הלשונית',
           coh: 'סולסמית\' מותאם לחברה שלכם', cot: 'כללי הסדנה שלכם, תבניות, שרטוטים ורשימות חלקים בפורמט שלכם. נשמח לבנות.',
@@ -420,6 +429,9 @@
                   ['ייעול ועלות', 'איך להוזיל או לפשט את החלק / ההרכבה בלי לפגוע בתפקוד?'],
                   ['הסבר מודל', 'הסבר לי את המודל: מה מניע מה ואיך משנים אותו']] },
     en: { dir: 'ltr', title: 'SolSmith', folder: 'Save folder', newchat: 'New chat', file: 'Attach file', paste: 'Paste picture or file', drop: 'Drop here to attach',
+          first: ['Build me a sample part', 'An aluminium flange, from nothing. A click writes the request below, then send it',
+                  'Build a new sample part: a round flange in 6061 aluminium, diameter 100 mm, thickness 12 mm, centre bore 40 mm, six 9 mm through holes on a 75 mm bolt circle, 1 mm chamfer on the rim. Quick verification, no report. These are all the values, no start questions needed. At the end show me the measured numbers.'],
+          mpro: 'Pro and the free trial',
           menu: 'More', pro: 'Pro', privacy: 'Privacy & security', hist: 'Previous chats', recent: 'Recent chats', logout: 'Sign out of Claude',
           closetab: 'Close the tab',
           coh: 'SolSmith tailored to your company', cot: 'Your shop rules, templates, drawings and parts lists in your format. We build it for you.',
@@ -473,7 +485,7 @@
     byId('m_logout').innerText = t.logout; byId('m_close').innerText = t.closetab;
     byId('m_folder').innerText = t.folder; byId('m_new').innerText = t.newchat; byId('m_file').innerText = t.file;
     byId('m_paste').innerText = t.paste; byId('drop').innerText = t.drop;
-    byId('m_privacy').innerText = t.privacy;
+    byId('m_privacy').innerText = t.privacy; byId('m_pro').innerText = t.mpro;
     byId('mdirk').innerText = t.dirnow;
     byId('bnote').innerText = t.bnote;
     byId('stop').title = t.stop; byId('send').title = t.send;
@@ -485,11 +497,12 @@
     for (i = 0; i < t.trust.length; i++) { c += '<div class="tl">' + esc(t.trust[i]) + '</div>'; }
     byId('trl').innerHTML = c; c = '';
     for (i = 0; i < t.starters.length; i++) {
-      c += '<button class="stc' + (i % 2 ? ' even' : '') + '" onclick="' + (t.starters[i][4] || 'ask(L[cur].starters[' + i + '][2])') + '"><b>' + esc(t.starters[i][0]) +
+      c += '<button class="stc' + (i % 2 ? ' even' : '') + '" onclick="' + (t.starters[i][4] || 'askStart(' + i + ')') + '"><b>' + esc(t.starters[i][0]) +
            (t.starters[i][3] ? '<span class="protag">' + t.pro + '</span>' : '') + '</b><span>' + esc(t.starters[i][1]) +
            '</span></button>';
     }
     byId('starters').innerHTML = c; c = '';
+    byId('firstpart').innerHTML = '<b>' + esc(t.first[0]) + '</b><span>' + esc(t.first[1]) + '</span>';
     drawShow();
     for (i = 0; i < t.chips.length; i++) {
       c += '<span class="chip" onclick="ask(L[cur].chips[' + i + '][1])">' + t.chips[i][0] + '</span>';
@@ -613,6 +626,7 @@
     <div id="m_paste" onclick="mact('paste_menu')">הדבק תמונה או קובץ</div>
     <div id="m_new" onclick="mact('new')">שיחה חדשה</div>
     <div id="m_agents" onclick="mact('agents_max')">סוכנים במקביל: 3</div>
+    <div id="m_pro" onclick="mact('pro_menu')">מנוי Pro וניסיון חינם</div>
     <div id="m_privacy" onclick="mact('privacy')">פרטיות ואבטחה</div>
     <div id="m_hist" onclick="mact('history')">שיחות קודמות</div>
     <div id="m_logout" onclick="mact('logout')">התנתק מ-Claude</div>
@@ -624,6 +638,7 @@
 <div id="welcome">
   <div class="w-h" id="wh">שלום, אני סולסמית'.</div>
   <div class="w-s" id="ws">אני עובד בתוך הקובץ הפתוח שלך, ומחכה ברקע עד שתפנה אליי.</div>
+  <button class="stc" id="firstpart" onclick="ask(L[cur].first[2])"></button>
   <div id="tour">
     <svg id="tart" class="art" width="220" height="90" viewBox="0 0 220 90" aria-hidden="true"><g fill="none" stroke="#7a8291" stroke-width="1.2"><path d="M20 66 L100 30 L200 48 L120 84 Z"></path><path d="M20 66 L20 50 L100 14 L100 30"></path><path d="M100 14 L200 32 L200 48"></path><ellipse cx="110" cy="52" rx="16" ry="7"></ellipse><ellipse cx="152" cy="60" rx="9" ry="4"></ellipse></g></svg>
     <button id="tplay" onclick="playTour()" title="&#9654;">&#9654;</button>

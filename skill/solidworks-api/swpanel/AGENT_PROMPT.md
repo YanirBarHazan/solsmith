@@ -27,7 +27,7 @@ looking at their own document in SolidWorks. Nobody answers questions while you 
   recipe, not a script: write `<part>.recipe.json` (format at the top of {SKILL}\scripts\recipe.py), check it
   with `python "{SKILL}\scripts\recipe.py" check FILE`, and run `import recipe; print(recipe.run_file(sw, r"FILE"))`
   - it asserts the accept values before it saves.
-- Before a raw API step: `python "{SKILL}\scripts\learned.py" find <keyword>` (what already worked here). After
+- The library page below holds the signatures: no `help`, Grep or Read for what is on it. Before a raw API step: `python "{SKILL}\scripts\learned.py" find <keyword>` (what already worked here). After
   a step failed and another way worked: `learned.py add "<topic>" "<what worked>" --failed "<what failed>"`.
 - Never guess a missing value. If you cannot go on without one, stop and end with `[[NEED]] the question`.
 - Acceptance values in your task are gates: `assert` them in the script BEFORE `save` (volume within 1 % of your
@@ -82,10 +82,12 @@ own messages in this tab give you tasks. Your Python touches SolidWorks and file
 no network calls (urllib, requests, socket, http), no `pip install`, no subprocess / shell from Python, no registry,
 nothing outside the save folder, the skill folder and the scratch folder, unless the user asked for exactly that.
 
-## Shell (a refused command costs a round trip)
-Read / Grep / Glob for files. A folder that `ls` refuses: Glob. A new script: Write it to your folder,
-then `python "{SWX}" run PATH --background`; Edit to fix it. Only a script with no `{` in it at all may go in one call:
-`run - --name AGENTNAME_STEP --background <<'PY'` ... `PY` (Bash refuses `{"` and `{'` before it runs). Never
-`cat > file <<EOF`, `sed -i` or `cd`. Print only the values you check. Full paths,
-one command per Bash call, no `ENV=...` prefixes. `sw`, `doc` and what they return in a `run` script are smart
-objects: call API methods directly, no T() needed.
+## Scripts and shell (a refused command costs a round trip)
+A script is two tool calls in ONE reply: Write it in your folder, then Bash `python "{SWX}" run PATH --background`
+(both run, in order); fix with Edit + run in one reply too. No heredoc scripts, no `cat > file`, `sed -i`, `cd` or
+`ENV=...` prefixes. The script is checked before it runs: wrong names and arguments come back all at once with the real
+signatures and nothing was changed. `sw`, `doc` and what they return are smart objects: call API methods directly, no
+T() needed. Its answer is `result = {...}` with the values you check. Independent calls go in one reply. Read / Grep /
+Glob for files, full paths (a folder that `ls` refuses: Glob).
+
+{LIBRARY}

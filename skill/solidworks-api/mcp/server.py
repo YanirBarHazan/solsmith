@@ -11,6 +11,7 @@ Tools: one per worker command (tests/test_contracts.py checks they match the con
 import asyncio
 import json
 import os
+import socket
 import sys
 import tempfile
 import time
@@ -73,10 +74,10 @@ CHANGE = ToolAnnotations(readOnlyHint=False, destructiveHint=False, openWorldHin
 PROGRESS_EVERY = 2.0      # seconds between status polls while a script runs
 
 
-def _call(cmd, args):
+def _call(cmd, args, **kw):
     """Run one contract command in the worker (started on demand); the result as text for the model. A failed
     command raises ToolError: the client then sees is_error, not a success that happens to say FAILED."""
-    text, _res, ok = _call_full(cmd, args)
+    text, _res, ok = _call_full(cmd, args, **kw)
     if not ok:
         raise ToolError(text)
     return text
@@ -87,11 +88,11 @@ def _call_raw(cmd, args):
     return _call_full(cmd, args)[:2]
 
 
-def _call_full(cmd, args):
+def _call_full(cmd, args, **kw):
     """-> (text for the model, the command's raw result, ok)."""
     if cmd not in ("ping", "status", "cancel") and not swx.ensure_worker():
         return "SolidWorks worker did not start: " + swx.why_no_worker(), None, False
-    r = swx.call(cmd, args)
+    r = swx.call(cmd, args, **kw)
     out = []
     if r.get("printed"):
         out.append(r["printed"].rstrip())
@@ -166,10 +167,32 @@ async def run_script(code: str, label: str = "script", timeout_s: float = 600, c
     d = os.path.join(os.path.expanduser("~"), ".solidworks-api", "mcp", "scripts")
     os.makedirs(d, exist_ok=True)
     safe = "".join(ch for ch in label if ch.isalnum() or ch in "-_")[:40] or "script"
-    path = os.path.join(d, f"{time.strftime('%Y%m%d-%H%M%S')}_{safe}.py")
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(code)
-    job = asyncio.ensure_future(asyncio.to_thread(_call, "run", [path, "--timeout", repr(float(timeout_s))]))
+    base, n = os.path.join(d, f"{time.strftime('%Y%m%d-%H%M%S')}_{safe}"), 1
+    while True:                         # two calls in the same second must not run each other's code
+        path = f"{base}{'' if n == 1 else f'_{n}'}.py"
+        try:
+            with open(path, "x", encoding="utf-8") as f:
+                f.write(code)
+            break
+        except FileExistsError:
+            n += 1
+    link = {"socket": None, "gone": False}
+
+    def hang_up():
+        link["gone"] = True
+        if link["socket"] is not None:
+            try:
+                link["socket"].shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+
+    def opened(s):
+        link["socket"] = s
+        if link["gone"]:
+            hang_up()
+
+    job = asyncio.ensure_future(asyncio.to_thread(_call, "run", [path, "--timeout", repr(float(timeout_s))],
+                                                  opened=opened))
     seen = None
     try:
         while True:
@@ -186,8 +209,8 @@ async def run_script(code: str, label: str = "script", timeout_s: float = 600, c
                     await ctx.report_progress(of[0] or r.get("steps", 0), of[1], f"{msg} ({r.get('s')} s)")
                 except Exception:   # the client asked for no progress: fine
                     pass
-    except asyncio.CancelledError:      # the client cancelled this call: stop the script in the worker too
-        await asyncio.to_thread(swx.call, "cancel", [])
+    except asyncio.CancelledError:      # the client cancelled this call: stop THIS script, running or still waiting
+        hang_up()                       # (a general `cancel` would stop whatever runs now, maybe another client's)
         raise
 
 

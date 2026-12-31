@@ -35,6 +35,9 @@ Create `%ProgramData%\ClaudeSolidWorks\policy.json` (admin-only by default, so u
 | `claude_nonessential_traffic` | true | Claude Code started by the tab runs with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`, `DISABLE_TELEMETRY=1`, `DISABLE_ERROR_REPORTING=1` (no metrics, error reports, surveys or /feedback) |
 | `test_hooks` | false | (keep false) the local `inject.json` test hook stays off |
 
+A file that is there but cannot be read (a typo, a permission) turns all of them off: check it once after rolling it out.
+The location is taken from Windows, not from the user's environment variables.
+
 With all four set to `false`, the only outbound traffic is Claude Code's model connection.
 
 ## 3. Choose where the model runs

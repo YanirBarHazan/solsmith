@@ -6,6 +6,7 @@ The page runs in the IE11 engine inside SolidWorks, which hides a dropped file's
     save_copy(path, folder)        a picked file -> its copy in the folder
 """
 import base64
+import filecmp
 import os
 import re
 import shutil
@@ -40,6 +41,9 @@ def free_path(folder, name):
 def save_copy(path, folder):
     if os.path.normcase(os.path.dirname(os.path.abspath(path))) == os.path.normcase(os.path.abspath(folder)):
         return path
+    same = os.path.join(folder, safe_name(os.path.basename(path)))
+    if os.path.isfile(same) and filecmp.cmp(path, same, shallow=False):
+        return same                     # attached before, unchanged
     dst = free_path(folder, os.path.basename(path))
     shutil.copy2(path, dst)
     return dst

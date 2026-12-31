@@ -33,7 +33,7 @@ No SolidWorks add-in DLL, no service, no driver, no admin rights, no registry wr
 | Claude Code | `api.anthropic.com` (or the company's cloud model endpoint) | every message | the user's prompt, the tab's context (SolidWorks version, active document name and path, selection), tool results Claude asked for: numbers read from the model, text of files it opened, PNG renders it looked at | CAD files are not uploaded as files; only what Claude reads |
 | Claude Code | Anthropic telemetry / error reporting | per Anthropic's defaults | usage metrics, redacted error reports (never code or prompts) | can be turned off by policy (`claude_nonessential_traffic`) |
 | Tab (`updater.py`) | `api.github.com`, `raw.githubusercontent.com` | at start, then at most once a day | a plain GET; GitHub sees the IP and `User-Agent: claude-solidworks-tab` | nothing about the user; can be turned off by policy (`update_check`) |
-| Tab (`pro_license.py`) | licence server | only after the user starts a Pro purchase / activation | licence key, a SHA-256 hash of the Windows `MachineGuid`, the computer name, the email the user pays with | no CAD data, no prompts; computer name can be withheld by policy; everything can be turned off by policy (`pro`) |
+| Tab (`pro_license.py`) | licence server | only after the user starts a Pro trial, purchase or activation | licence key, a SHA-256 hash of the Windows `MachineGuid`, the computer name, the email the user gave for the trial or the payment | no CAD data, no prompts; computer name can be withheld by policy; everything can be turned off by policy (`pro`) |
 | Browser | Grow payment page | only when the user clicks "Upgrade" | whatever the user types in Grow's page | the add-on never sees card data |
 
 The tab starts Claude Code with `--strict-mcp-config` and no MCP servers, and with the tool list limited to
@@ -68,8 +68,10 @@ needs a random 128-bit token (compared in constant time) from a file in the user
 to 1 MB and 10 s, and only the commands listed in `contracts/worker_commands.json` are accepted (never an
 arbitrary method). `run` accepts only an existing `.py` file.
 
-**What Claude may do.** `--permission-mode acceptEdits` with an allow-list: file tools, `python`/`py`, `ls`,
-`dir`, `mkdir`, `tasklist`. PowerShell is disallowed. `--add-dir` grants the save folder only. Python can do
+**What Claude may do.** `--permission-mode acceptEdits` with an allow-list: reading tools, `python`/`py`, `ls`,
+`dir`, `mkdir`, `tasklist` and similar. PowerShell is disallowed. The file tools `Write` and `Edit` work only in the
+tab's own folder and the folders given with `--add-dir`: the save folder and the folders of the documents you asked
+about. Python can do
 anything the Windows user can, so the honest summary is: **Claude in the tab can run code as the user without a
 click.** The prompts forbid network calls, `pip install`, subprocesses, registry access and files outside the
 save / skill / scratch folders unless the user asked, and treat text inside models, drawings, attached files and
@@ -90,7 +92,8 @@ notes and to GitHub's compare view of the exact code changes; nothing changes un
 modules work the same way: a newer Pro bundle is downloaded, its signature checked, and kept aside
 (`skill/pro.pending`) until the user clicks Update in the tab; only the first install after buying Pro and the
 repair of a damaged copy are written at once. The update runs the installer of that release tag.
-Policy `update_check: false` turns the check off entirely for centrally managed PCs.
+Policy `update_check: false` turns the check off entirely for centrally managed PCs. If an update fails, the installed
+tab is started again. Before a file is overwritten, a copy goes to the backup folder (`filesafe.py`).
 
 **Licence server.** Keys are stored only as SHA-256 hashes; offline tokens are HMAC-signed and bound to one PC;
 claim secrets are hashed and the key waiting for pickup is AES-GCM encrypted; per-IP rate limits; webhook secret

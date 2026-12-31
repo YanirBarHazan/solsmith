@@ -73,11 +73,12 @@ def tab(tmp_path, monkeypatch):
         threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
     monkeypatch.setattr(tp.ClaudeSession, "_start", start)
     real = tp.ClaudeSession.send
-    monkeypatch.setattr(tp.ClaudeSession, "send", lambda self, p, s, d: (prompts.append(p), real(self, p, s, d)))
+    monkeypatch.setattr(tp.ClaudeSession, "send", lambda self, p, s, d, **k: (prompts.append(p), real(self, p, s, d, **k)))
     b = tp.Bridge.__new__(tp.Bridge)
     b.q, b.lang, b.set, b.exe = queue.Queue(), "en", {"save_dir": str(tmp_path / "save")}, "x"
     b.cur, b.tag, b.runs, b.waiting, b.answered, b.seq, b.shared = tp.Request(), None, [], [], {}, 0, None
     b.agent_req = b.agent_report = b.mgr = b.worker = b.wstat = b.upload = None
+    b.slow_cards = set()
     b.attach, b.doc_dirs, b.ag, b.pro_line, b.sel_info = [], [], {}, None, None
     b.el, b.prompts = Page(), prompts
     b.uses_ = {}
@@ -366,6 +367,7 @@ def test_after_a_crash_the_next_message_knows_what_was_cut(tab):
     assert b.lost_work() is None
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows paths")
 def test_read_rules_open_the_project_and_nothing_wide():
     home = os.path.expanduser("~")
     r = tp.read_rules([r"C:\_PDM_\Job 1\Work\Drawings", r"C:\_PDM_\Job 1\Work\Models", r"C:\Parts",
@@ -384,3 +386,16 @@ def test_the_users_own_rules_come_with_every_drawing_request(tab):
     b.until(lambda: not b.runs)
     assert "One BOM table per sheet" in b.prompts[0]
     assert "One BOM table" not in b.prompts[1] and 'topic="drawings"' in b.prompts[1]
+
+
+def test_the_pro_offer_waits_for_a_message_whose_answer_asks_nothing(tab, monkeypatch):
+    """Each message has its own state: the offer held back by a question goes to the next message, once."""
+    b = tab
+    b.pro_line, offers, asks = "PRO: not active", [], [True, False, False]
+    b.pro_card, b.pro_active = lambda: offers.append(1), lambda: False
+    monkeypatch.setattr(tp.panel_steps, "asks", lambda t: asks.pop(0))
+    b.on("a.SLDPRT")
+    for n in (0, 1, 1):
+        b.send("go on")
+        b.until(lambda: not b.runs)
+        assert len(offers) == n
