@@ -25,6 +25,7 @@ import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import panel_files  # noqa: E402
 import panel_steps  # noqa: E402
 import policy  # noqa: E402
 import updater  # noqa: E402
@@ -89,7 +90,13 @@ TXT = {                      # every line the tab itself shows; panel.html holds
         "login_ok": "מחובר. אפשר לכתוב.",
         "busy": "Claude עדיין עובד על הבקשה הקודמת.",
         "dir": "תיקיית שמירה: {d}",
-        "att": "מצורף: {n}",
+        "att": "מצורף:",
+        "att_remove": "הסר",
+        "att_only": "צירפתי: {n}",
+        "att_failed": "לא הצלחתי לצרף את {n}. אפשר לצרף קבצים, לא תיקיות, עד 200MB לקובץ.",
+        "paste_none": "אין תמונה או קובץ בלוח. העתק תמונה (או קובץ בסייר הקבצים) ונסה שוב.",
+        "read_more": "קרא עוד",
+        "more_head": "סיכום פנימי ש-Claude שומר לבקשה הבאה",
         "done": "{s:.0f} שנ'",
         "denied": "{n} נחסמו",
         "approved": "אושר",
@@ -222,7 +229,13 @@ TXT = {                      # every line the tab itself shows; panel.html holds
         "login_ok": "Signed in. You can type now.",
         "busy": "Claude is still working on the previous request.",
         "dir": "Save folder: {d}",
-        "att": "Attached: {n}",
+        "att": "Attached:",
+        "att_remove": "Remove",
+        "att_only": "I attached: {n}",
+        "att_failed": "Could not attach {n}. Files only, not folders, up to 200 MB each.",
+        "paste_none": "No picture or file on the clipboard. Copy a picture (or a file in Explorer) and try again.",
+        "read_more": "Read more",
+        "more_head": "The internal summary Claude keeps for the next request",
         "done": "{s:.0f} s",
         "denied": "{n} blocked",
         "approved": "Approved",
@@ -674,6 +687,7 @@ class Bridge:
         self.worker = None
         self.alive = True               # False when this tab ended: its watchdog thread ends too
         self.attach = []
+        self.upload = None              # the file the page is sending (panel_files.Upload)
         self.sel_info, self.sel_txt = None, ""
         self.set = read_json(SETTINGS, {}) or {}
         self.set.setdefault("save_dir", DEFAULT_DIR)
@@ -847,6 +861,10 @@ class Bridge:
                                 creationflags=subprocess.CREATE_NO_WINDOW)
 
     def start_agents(self, items):
+        have = {(a.name, a.task) for a in self.mgr.agents if a.state in ("queued", "running")} if self.mgr else set()
+        items = [i for i in items if (i[0].strip(), i[1].strip()) not in have]     # the same agent never twice
+        if not items:
+            return
         if self.mgr is None:
             self.mgr = agentsmod.AgentManager(      # settings.json agent_tokens / agent_calls: one agent's ceiling
                 self.launch_agent, self.q, lang=self.lang, max_parallel=self.max_agents(),
@@ -1013,8 +1031,56 @@ class Bridge:
     def show_info(self):
         self.el("dir").innerText = self.set["save_dir"]
         self.el("m_agents").innerText = self.t("agents_max", n=self.max_agents())
-        self.el("att").innerText = self.t("att", n=", ".join(os.path.basename(a) for a in self.attach)) \
-            if self.attach else ""
+        self.el("att").innerHTML = (f'<span>{esc(self.t("att"))}</span>' + "".join(
+            f'<span class="atc" title="{esc(os.path.basename(a))}">{self.thumb(a)}<b>{esc(os.path.basename(a))}</b>'
+            f'<a title="{esc(self.t("att_remove"))}" onclick="act(\'unatt:{i}\')">&times;</a></span>'
+            for i, a in enumerate(self.attach))) if self.attach else ""
+
+    @staticmethod
+    def thumb(path):
+        if not path.lower().endswith(panel_files.IMAGES):
+            return ""
+        return f'<img src="file:///{esc(path.replace(chr(92), "/"))}">'
+
+    def att_dir(self):
+        return os.path.join(self.set["save_dir"], "attachments")
+
+    def add_files(self, get, name=""):
+        """get() -> paths to attach; a failure is one line in the chat, never the end of the tab."""
+        try:
+            got = get() or []
+        except Exception as e:
+            log(f"attach failed: {e!r}"[:300])
+            self.sys(self.t("att_failed", n=name or "?"))
+            return []
+        self.attach += [p for p in got if p not in self.attach]
+        if got:
+            self.show_info()
+        return got
+
+    def take_upload(self):
+        """One piece of a dropped file from the page; clearing the field asks the page for the next one."""
+        el = self.el("up")
+        chunk = el.value or ""
+        if not chunk:
+            return
+        if self.upload is None:
+            self.upload = panel_files.Upload(self.att_dir())
+        up = self.upload
+
+        def get():
+            p = up.feed(chunk)
+            return [p] if p else []
+        self.add_files(get, up.name or "")
+        el.value = ""
+
+    def state_more(self, state):
+        """The internal summary (English, for the next request): closed under a small "Read more"."""
+        if not state:
+            return ""
+        return (f'<a class="more" onclick="tog(this)">{esc(self.t("read_more"))}</a>'
+                f'<div class="moreb" style="display:none"><div class="moreh">{esc(self.t("more_head"))}</div>'
+                f'<div dir="ltr">{esc(state).replace(chr(10), "<br>")}</div></div>')
 
     def save_settings(self):
         write_json(SETTINGS, self.set)
@@ -1100,7 +1166,8 @@ class Bridge:
             return
         self.last_request = text
         if echo:
-            self.bubble(text, "me")
+            self.bubble(text, "me", card=self.img_card([a for a in self.attach
+                                                        if a.lower().endswith(panel_files.IMAGES)]))
         self.chatlog("user", text)
         self.selection()
         self.bind_job()
@@ -1338,13 +1405,7 @@ class Bridge:
         fs = filedialog.askopenfilenames(parent=r, title=self.t("pick_file"))
         r.destroy()
         for f in fs or ():
-            dst_dir = os.path.join(self.set["save_dir"], "attachments")
-            os.makedirs(dst_dir, exist_ok=True)
-            dst = os.path.join(dst_dir, os.path.basename(f))
-            if os.path.normcase(os.path.abspath(f)) != os.path.normcase(os.path.abspath(dst)):
-                shutil.copy2(f, dst)
-            self.attach.append(dst)
-        self.show_info()
+            self.add_files(lambda: [panel_files.save_copy(f, self.att_dir())], os.path.basename(f))
 
     STOP_GRACE = 10     # seconds a stopped script may stay inside one SolidWorks call before the worker is killed
 
@@ -1378,9 +1439,26 @@ class Bridge:
         if flag == "send":
             req = self.el("req")
             text = (req.value or "").strip()
+            if not text and self.attach:        # only a picture or a file
+                text = self.t("att_only", n=", ".join(os.path.basename(a) for a in self.attach))
             if text:
                 req.value = ""
                 self.send(text)
+        elif flag == "up":
+            self.take_upload()
+        elif flag.startswith("uperr:"):
+            if self.upload:
+                self.upload.drop()
+            self.sys(self.t("att_failed", n=flag[6:] or "?"))
+        elif flag in ("paste", "paste_menu"):   # Ctrl+V (the page pastes text itself) / the menu
+            got = self.add_files(lambda: panel_files.clipboard_files(self.att_dir(), flag == "paste_menu"))
+            if not got and flag == "paste_menu":
+                self.sys(self.t("paste_none"))
+        elif flag.startswith("unatt:"):         # off this message; the copy stays in the save folder
+            i = int(flag[6:])
+            if 0 <= i < len(self.attach):
+                del self.attach[i]
+            self.show_info()
         elif flag == "agents_max":                 # menu: 2 -> 3 -> 4 -> 6 -> 8 -> 2 ...
             steps = [x for x in (2, 3, 4, 6, 8) if x <= self.agents_limit()]
             cur = self.max_agents()
@@ -1569,7 +1647,7 @@ class Bridge:
             show, pro = panel_steps.parse_pro(show)
             if show or plan or imgs or opens:
                 self.bubble(show, card=(self.plan_card(plan) if plan else "") + self.img_card(imgs)
-                            + self.open_card(opens))
+                            + self.open_card(opens) + self.state_more(state))
             if pro and not self.pro_active():
                 self.pro_card()
                 self.pro_card_due = False
@@ -1590,7 +1668,11 @@ class Bridge:
                     st["state"] = "fail" if p.get("error") else "done"
             self.show_steps()
         elif kind == "result":
-            txt = p.get("text") or ""
+            # the last text again, as Claude Code's own result: without its <state> it equals last_reply and is not
+            # shown twice (2.9.1-2.9.3: every answer came twice, and every agent was started twice)
+            txt, state = panel_steps.parse_state(p.get("text") or "")
+            if state:
+                self.pending_state = state
             sid = p.get("session") or getattr(self, "new_session", None)
             if p["ok"] and sid and self.set.get("session") != sid:
                 self.set["session"] = sid
@@ -1877,7 +1959,8 @@ class Bridge:
             f = flag.value
             if f:
                 flag.value = ""
-                self.handle_flag(f)
+                for one in f.split("\n"):        # the page queues them: a paste and then Enter are both kept
+                    self.handle_flag(one)
             inj = os.path.join(PANEL, "inject.json")   # test hook: {"text": ...} or {"flag": ...}
             if self.test_hooks and os.path.exists(inj):
                 js = read_json(inj, {}) or {}
@@ -1908,7 +1991,7 @@ class Bridge:
                     "time": time.time(), "busy": bool(self.run_ and self.run_.is_alive()),
                     "session": self.set.get("session"), "sel": self.sel_txt,
                     "chat_text": self.el("chat").innerText[-1500:]})
-            time.sleep(0.15)
+            time.sleep(0.01 if self.upload and self.upload.f else 0.15)     # a file is coming in: no waiting
 
 
 def sw_running():

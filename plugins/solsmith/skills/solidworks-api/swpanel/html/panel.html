@@ -233,6 +233,23 @@
   /* input */
   #bottom { padding: 8px 10px 6px 10px; border-top: 1px solid #2c313b; background: #0e1014; flex: none; }
   #att { font-size: 11px; color: #f0b429; padding: 0 4px 4px 4px; }
+  .atc { display: inline-block; max-width: 170px; margin: 0 3px 3px 3px; padding: 2px 5px; background: #22262e;
+         border: 1px solid #2c313b; border-radius: 6px; color: #e8ebf0; white-space: nowrap; vertical-align: middle; }
+  .atc img { height: 22px; max-width: 40px; vertical-align: middle; margin: 0 3px; }
+  .atc b { display: inline-block; max-width: 90px; overflow: hidden; text-overflow: ellipsis; font-weight: 400;
+           vertical-align: middle; direction: ltr; }
+  .atc a { cursor: pointer; color: #a1a9b6; padding: 0 3px; font-size: 14px; vertical-align: middle; }
+  .atc a:hover { color: #ff8a8f; }
+  .more { display: inline-block; margin-top: 6px; font-size: 11px; color: #7a8291; cursor: pointer;
+          text-decoration: underline; }
+  .more:hover { color: #a1a9b6; }
+  .moreb { margin-top: 4px; padding: 6px 8px; font-size: 11px; line-height: 1.45; color: #a1a9b6;
+           background: #14171d; border-radius: 6px; word-wrap: break-word; }
+  .moreb div { text-align: left; }
+  .moreb .moreh { text-align: inherit; color: #7a8291; margin-bottom: 3px; }
+  #drop { display: none; position: fixed; top: 6px; left: 6px; right: 6px; bottom: 6px; z-index: 9; text-align: center;
+          background: #1a1d24; opacity: 0.94; border: 2px dashed #4d7cff; border-radius: 10px; color: #e8ebf0;
+          font-size: 15px; padding-top: 45%; }
   #pill { display: flex; align-items: flex-end; border: 1px solid #2c313b; border-radius: 10px; padding: 4px;
           background: #1a1d24; }
   #pill.focus { border-color: #4d7cff; }
@@ -281,8 +298,64 @@
   .stc.even { margin-left: 0; } body.ltr .stc.even { margin-right: 0; }
 </style>
 <script>
-  function act(a) { document.getElementById('flag').value = a; }
-  function keyd(e) { e = e || window.event; if (e.keyCode == 13 && !e.shiftKey) { act('send'); return false; } }
+  // queued, one per line: Python reads them every 0.15 s, and a second click must not replace the first one
+  function act(a) {
+    var f = document.getElementById('flag'), v = f.value;
+    if (a == 'send' && (upq.length || upnow)) { sendAfter = true; return; }     // the dropped file first
+    if (v && v.split('\n').pop() == a) { return; }
+    f.value = v ? v + '\n' + a : a;
+  }
+  // dropped files: read in pieces and handed to Python through #up; Python empties it when it has the piece
+  var upq = [], upnow = null, sendAfter = false, upid = 0, UPSIZE = 1572864, UPMAX = 200 * 1024 * 1024;
+  function hasFiles(e) {
+    var t = e.dataTransfer && e.dataTransfer.types, i;
+    for (i = 0; t && i < t.length; i++) { if (t[i] == 'Files') { return true; } }
+    return false;
+  }
+  function dropShow(on) { document.getElementById('drop').style.display = on ? 'block' : 'none'; }
+  function dragOver(e) {
+    if (!hasFiles(e)) { return; }
+    e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; dropShow(true);
+  }
+  function dragOut(e) { if (e.target && e.target.id == 'drop') { dropShow(false); } }
+  function dropped(e) {
+    var fs, i;
+    dropShow(false);
+    if (!hasFiles(e)) { return; }
+    e.preventDefault();                   // without it the page would open the file instead of itself
+    fs = e.dataTransfer.files;
+    for (i = 0; i < fs.length; i++) {
+      if (fs[i].size > UPMAX) { act('uperr:' + fs[i].name); } else { upq.push(fs[i]); }
+    }
+    upNext();
+  }
+  function upNext() {
+    if (upnow) { return; }
+    if (!upq.length) { if (sendAfter) { sendAfter = false; act('send'); } return; }
+    upnow = { f: upq.shift(), off: 0, id: ++upid };
+    upPiece();
+  }
+  function upPiece() {
+    var u = upnow, r = new FileReader(), end = Math.min(u.off + UPSIZE, u.f.size);
+    r.onload = function () {
+      var d = String(r.result), i = d.indexOf(',');
+      document.getElementById('up').value = [u.id, encodeURIComponent(u.f.name), u.off, u.f.size,
+                                             i < 0 ? '' : d.substring(i + 1)].join('|');
+      u.off = end;
+      act('up'); upWait();
+    };
+    r.onerror = function () { act('uperr:' + u.f.name); upnow = null; upNext(); };
+    try { r.readAsDataURL(u.f.slice(u.off, end)); } catch (x) { r.onerror(); }
+  }
+  function upWait() {
+    if (document.getElementById('up').value) { setTimeout(upWait, 10); return; }
+    if (upnow.off < upnow.f.size) { upPiece(); } else { upnow = null; upNext(); }
+  }
+  function keyd(e) {
+    e = e || window.event;
+    if ((e.ctrlKey && !e.altKey && e.keyCode == 86) || (e.shiftKey && e.keyCode == 45)) { act('paste'); }  // text: the page's own paste
+    if (e.keyCode == 13 && !e.shiftKey) { act('send'); return false; }
+  }
   function foc(on) { document.getElementById('pill').className = on ? 'focus' : ''; }
   // quick prompts: fill the box (the user can edit before sending)
   function ask(t) { var r = document.getElementById('req'); r.value = t; r.focus(); }
@@ -291,7 +364,7 @@
   // (plus "-intro" until the short tour was seen once). Keys here = the static labels; swpanel_taskpane.py TXT holds
   // the lines Python writes into the chat. Keep the two blocks with the same keys (tests/test_panel_text.py).
   var L = {
-    he: { dir: 'rtl', title: 'סולסמית\'', folder: 'תיקיית שמירה', newchat: 'שיחה חדשה', file: 'צרף קובץ',
+    he: { dir: 'rtl', title: 'סולסמית\'', folder: 'תיקיית שמירה', newchat: 'שיחה חדשה', file: 'צרף קובץ', paste: 'הדבק תמונה או קובץ', drop: 'שחרר כאן כדי לצרף',
           menu: 'עוד', pro: 'פרו', privacy: 'פרטיות ואבטחה', hist: 'שיחות קודמות', recent: 'שיחות אחרונות', logout: 'התנתק מ-Claude',
           closetab: 'סגור את הלשונית',
           coh: 'סולסמית\' מותאם לחברה שלכם', cot: 'כללי הסדנה שלכם, תבניות, שרטוטים ורשימות חלקים בפורמט שלכם. נשמח לבנות.',
@@ -319,7 +392,7 @@
           chips: [['בדיקת ייצור', 'בדוק את החלק לייצור: באיזו שיטה הכי נכון לייצר אותו ומה כדאי לשנות'],
                   ['ייעול ועלות', 'איך להוזיל או לפשט את החלק / ההרכבה בלי לפגוע בתפקוד?'],
                   ['הסבר מודל', 'הסבר לי את המודל: מה מניע מה ואיך משנים אותו']] },
-    en: { dir: 'ltr', title: 'SolSmith', folder: 'Save folder', newchat: 'New chat', file: 'Attach file',
+    en: { dir: 'ltr', title: 'SolSmith', folder: 'Save folder', newchat: 'New chat', file: 'Attach file', paste: 'Paste picture or file', drop: 'Drop here to attach',
           menu: 'More', pro: 'Pro', privacy: 'Privacy & security', hist: 'Previous chats', recent: 'Recent chats', logout: 'Sign out of Claude',
           closetab: 'Close the tab',
           coh: 'SolSmith tailored to your company', cot: 'Your shop rules, templates, drawings and parts lists in your format. We build it for you.',
@@ -365,6 +438,7 @@
     byId('blinked').innerText = t.linkedin;
     byId('m_logout').innerText = t.logout; byId('m_close').innerText = t.closetab;
     byId('m_folder').innerText = t.folder; byId('m_new').innerText = t.newchat; byId('m_file').innerText = t.file;
+    byId('m_paste').innerText = t.paste; byId('drop').innerText = t.drop;
     byId('m_privacy').innerText = t.privacy;
     byId('wk').innerText = t.working; byId('mdirk').innerText = t.dirnow;
     byId('bstop').innerText = t.bstop; byId('bnote').innerText = t.bnote;
@@ -436,7 +510,10 @@
   function copyLast() {
     var m = byId('chat').getElementsByClassName('ai'), t;
     if (!m.length) { return; }
-    t = m[m.length - 1].getElementsByClassName('msg')[0].innerText;
+    t = m[m.length - 1].getElementsByClassName('msg')[0].cloneNode(true);
+    m = t.querySelectorAll('.more, .moreb');            // IE's innerText holds hidden text too
+    for (var i = 0; i < m.length; i++) { m[i].parentNode.removeChild(m[i]); }
+    t = t.innerText;
     if (window.clipboardData) { window.clipboardData.setData('Text', t); }
     else if (navigator.clipboard) { navigator.clipboard.writeText(t); }
   }
@@ -454,7 +531,10 @@
     byId('tour').style.display = intro ? 'block' : 'none';
     setLang(h[0]);
   }
-  window.onload = function () { fromHash(); tick(); setInterval(tick, 500); };
+  window.onload = function () {
+    document.addEventListener('dragenter', dragOver); document.addEventListener('dragover', dragOver);
+    document.addEventListener('dragleave', dragOut); document.addEventListener('drop', dropped);
+    fromHash(); tick(); setInterval(tick, 500); };
   window.onhashchange = fromHash;
 </script>
 </head>
@@ -471,6 +551,7 @@
   <div id="menu">
     <div id="m_folder" onclick="mact('folder')">תיקיית שמירה</div>
     <div id="m_file" onclick="mact('file')">צרף קובץ</div>
+    <div id="m_paste" onclick="mact('paste_menu')">הדבק תמונה או קובץ</div>
     <div id="m_new" onclick="mact('new')">שיחה חדשה</div>
     <div id="m_agents" onclick="mact('agents_max')">סוכנים במקביל: 3</div>
     <div id="m_privacy" onclick="mact('privacy')">פרטיות ואבטחה</div>
@@ -523,6 +604,8 @@
   <div id="chips"></div>
   <div id="foot">גם מהנדס טוב טועה לפעמים. בדוק מידות קריטיות מול השרטוט.</div>
 </div>
+<div id="drop">שחרר כאן כדי לצרף</div>
 <input type="hidden" id="flag" value="">
+<input type="hidden" id="up" value="">
 </body>
 </html>
