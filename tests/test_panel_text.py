@@ -56,3 +56,103 @@ def test_conversations_from_the_local_log(tmp_path, monkeypatch):
     convs = tp.Bridge.conversations(None)
     assert [c["sid"] for c in convs] == ["b", "a"]
     assert convs[1]["title"] == "first chat" and convs[1]["t"] == "2026-12-08 09:01:00"
+
+
+# ---------------------------------------------------------------- 2.9.4: read more, dropped and pasted files
+def finished(monkeypatch, tmp_path, events):
+    import queue
+    import time
+    monkeypatch.setattr(tp, "PANEL", str(tmp_path))
+    b = tp.Bridge.__new__(tp.Bridge)
+    b.q, b.set, b.lang, b.steps, b.last_reply, b.last_request = queue.Queue(), {}, "en", [], "", "x"
+    b.pro_card_due, b.pro_line, b.shown, b.started = False, None, [], []
+    b.fresh = lambda: True
+    b.saved = []
+    b.save_chat_state = b.saved.append
+    b.save_settings = lambda: None
+    b.trace = b.chatlog = b.sys = lambda *a, **k: None
+    b.pro_active = lambda: True
+    b.bubble = lambda text, who="ai", t=None, card="": b.shown.append((text, card))
+    b.start_agents = b.started.append
+    monkeypatch.setattr(tp, "log", lambda s: None)
+    for kind, p in events:
+        b.handle_event(kind, p)
+    return b
+
+
+REPLY = "Done: 3 holes.\n[[AGENT lid]] build the lid\n<state>\nFILE: C:/x.sldprt\nopen: limits <b>\n</state>"
+
+
+def result(text):
+    return {"text": text, "ok": True, "s": 1.0, "session": "s", "usage": {}, "turns": 1}
+
+
+def test_an_answer_is_shown_once_and_its_agents_start_once(monkeypatch, tmp_path):
+    """2.9.1-2.9.3: the result event still held <state>, so it differed from the text already shown: the whole
+    answer came again, with the English summary, and every agent of it was started a second time."""
+    b = finished(monkeypatch, tmp_path, [("text", REPLY), ("result", result(REPLY))])
+    assert len(b.shown) == 1 and len(b.started) == 1
+    text, card = b.shown[0]
+    assert "limits" not in text and "Read more" in card and "display:none" in card and "limits &lt;b&gt;" in card
+    assert b.saved == ["FILE: C:/x.sldprt\nopen: limits <b>"]
+
+
+def test_a_result_that_was_not_shown_yet_still_is(monkeypatch, tmp_path):
+    b = finished(monkeypatch, tmp_path, [("result", result(REPLY))])
+    assert len(b.shown) == 1 and "limits" not in b.shown[0][0] and len(b.started) == 1 and b.saved[0]
+
+
+def test_the_same_agent_is_not_started_twice(monkeypatch):
+    import types
+    b = tp.Bridge.__new__(tp.Bridge)
+    b.mgr = types.SimpleNamespace(agents=[types.SimpleNamespace(name="lid", task="build", state="running")])
+    b.start_agents([("lid", "build ", {})])         # returns before it touches anything else
+
+
+def test_upload_pieces_make_the_file(tmp_path):
+    import base64
+    import panel_files as pf
+    data = bytes(range(256)) * 40
+    name = "%D7%A2%D7%9E%D7%95%D7%93.pdf"
+    up = pf.Upload(str(tmp_path))
+
+    def piece(i, a, z, nm=name):
+        return f"{i}|{nm}|{a}|{len(data)}|" + base64.b64encode(data[a:z]).decode()
+    assert up.feed(piece(1, 0, 4000)) is None
+    p = up.feed(piece(1, 4000, len(data)))
+    assert os.path.basename(p) == "\u05e2\u05de\u05d5\u05d3.pdf" and open(p, "rb").read() == data
+    up.feed(piece(2, 0, 4000))
+    q = up.feed(piece(2, 4000, len(data)))
+    assert q != p and open(p, "rb").read() == data                    # same name: the first one is kept
+    up.feed(piece(3, 0, 4000))
+    try:
+        up.feed(piece(3, 8000, len(data)))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError
+    assert sorted(os.listdir(tmp_path)) == sorted([os.path.basename(p), os.path.basename(q)])     # no .part left
+
+
+def test_names_stay_in_the_folder():
+    import panel_files as pf
+    assert pf.safe_name("..\\..\\Windows\\a.txt") == "a.txt" and pf.safe_name("../x/b?.png") == "b_.png"
+    assert pf.safe_name("CON.txt") == "_CON.txt" and pf.safe_name("...") == "file"
+
+
+def test_clipboard_picture_becomes_a_png():
+    import struct
+    import zlib
+    import panel_files as pf
+    # 2 x 2, 24 bit, bottom row first, rows padded to 4 bytes (blue, green, red)
+    rows = b"\x01\x02\x03\x04\x05\x06\0\0" + b"\x0a\x0b\x0c\x0d\x0e\x0f\0\0"
+    png = pf.dib_to_png(struct.pack("<IiiHHIIiiII", 40, 2, 2, 1, 24, 0, 0, 0, 0, 0, 0) + rows)
+    i = png.index(b"IDAT")
+    raw = zlib.decompress(png[i + 4:i + 4 + struct.unpack(">I", png[i - 4:i])[0]])
+    assert raw == b"\0\x0c\x0b\x0a\x0f\x0e\x0d" + b"\0\x03\x02\x01\x06\x05\x04"
+    try:
+        pf.dib_to_png(struct.pack("<IiiHHIIiiII", 40, 2, 2, 1, 8, 0, 0, 0, 0, 0, 0) + rows)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError
