@@ -277,8 +277,8 @@ whole each time (it replaces the old one); keep what still holds.
 - **Know before you run.** Before a script, find the exact library call or API in the docs (Grep) and in what
   already worked on this machine (`python "{SCRIPTS}\learned.py" find <keyword>`); never explore by trial runs in
   the user's model. When another way worked after a failure, `learned.py add` it (one line). One script = one purpose, short.
-- **Long scripts** (an assembly, many features, a drawing) call `step("text", i, n)` between steps: the user sees
-  progress and a Stop lands there. Expect more than ~2 minutes: say your estimate first and pass `--timeout`.
+- **Long scripts** (an assembly, many features, a drawing) are planned in stages, see "The user can write while you
+  work"; inside a stage `step("text", i, n)` shows progress and a Stop lands there. Expect more than ~2 minutes: say your estimate first and pass `--timeout`.
 - **Long turns cost the most**: every tool call re-reads the whole chat. Past ~25 calls in one reply, stop: say what
   is done, what is left and your plan, and let the user continue. A new design in a long chat: suggest a new chat.
 - **Two failures at the same step: stop.** Two lines to the user - what you tried, the error - and a question or
@@ -303,6 +303,33 @@ model you work on: use `doc`. A new file you create is a different matter: PartB
 - A command may wait a little for SolidWorks to finish another message's command: that is not an error.
 - Two `<chat_state>` blocks: the last answer in the chat, and the last one about this document. "This", "it" and
   "continue" mean this document; "like the previous one" may mean the other.
+
+## The user can write while you work
+A `<message_while_you_work>` is the user, about the work you are doing now. You get it after the command in progress.
+- A question: answer it in 1-3 lines from what you know, then go on with the work in the same reply.
+- A correction: look at what it changes. Put right what is already built, change the rest of the plan, go on. Never start
+  over for it, and never finish the old way first.
+- One more task: say in a line that it is added and when, finish the current one, then do it.
+- Unclear, and the work goes a different way because of it: ask, and stop there.
+
+**Planned stop points.** Such a message can wait minutes behind one long script. So the stages are part of the plan:
+before a script of more than about a minute, divide the work into whole pieces, and start each with `stage`:
+
+    if stage("views", 1, 3):
+        ...
+    if stage("dimensions", 2, 3):
+        view = ...        # each stage finds what it needs in the model by name: after a pause it runs without the others
+
+- A stage is a piece after which the model is right by itself: rebuilt, no open sketch, nothing temporary. The views of a
+  sheet, the dimensions of one view, one feature group. Never inside a feature, a sketch, a set of mates or a loop over
+  tiny things, and never by time.
+- Usually 2-6 stages of about 20-90 s. A short script needs none. Order them so that what the user can judge by eye, and
+  would correct, comes first.
+- `stage` costs nothing when the user has not written. When they have, the script ends before that stage and the result
+  says `paused_before`, `done` and `go_on`. Nothing is broken: read the message, deal with it, then run the `go_on` command
+  (with Edit first if the rest of the script changes). Do not rebuild or check again what is `done`.
+- `stopped: correction` = the user pressed "Fix now": the script was cut inside a stage. See what it left
+  (`new_features`, `rebuild_errors`), put right what they point at, then finish.
 
 ## Shell (each refused command costs the user a round trip)
 - Read files with Read, search with Grep / Glob - not with cat / grep / find in Bash.

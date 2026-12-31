@@ -167,6 +167,9 @@
   .spin { display: inline-block; width: 9px; height: 9px; border: 2px solid #4d7cff; border-left-color: transparent;
           border-radius: 50%; animation: rot .9s linear infinite; vertical-align: -1px; }
   .rh .spin { margin-left: 8px; flex: none; }
+  .nt { margin-top: 5px; font-size: 11px; color: #a1a9b6; }
+  .nt a { color: #7ea0ff; cursor: pointer; text-decoration: underline; margin: 0 6px; }
+  .rstop + .rstop { margin: 0 6px 0 0; }
   .who .dt { display: inline-block; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
              vertical-align: bottom; font-size: 11px; color: #a1a9b6; margin: 0 5px; }
   @keyframes rot { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
@@ -286,6 +289,7 @@
   body.ltr .card button { margin-left: 0; margin-right: 6px; }
   body.ltr .chip { margin-left: 0; margin-right: 4px; }
   body.ltr .st .ico { margin-left: 0; margin-right: 7px; }
+  body.ltr .rstop + .rstop { margin: 0 0 0 6px; }
   body.ltr .rh .spin { margin-left: 0; margin-right: 8px; }
   body.ltr .rh .bn, body.ltr .clock { margin-left: 0; margin-right: 8px; }
   body.ltr .tracerow, body.ltr .trace-list { margin-right: 0; margin-left: 32px; }

@@ -7,7 +7,7 @@
     python swx.py save [--doc PATH]
     python swx.py snapshot [--doc PATH] [--out X.png] [--view iso|front|top|right]
     python swx.py claim PATH          before a script changes a model that is not this message's document (parallel.py)
-    python swx.py run my_script.py [--background] [--timeout S]
+    python swx.py run my_script.py [--background] [--timeout S] [--from STAGE]   --from: go on where it paused (stage())
     python swx.py run - --name NAME <<'PY'   the script on stdin: saved as <save folder>/scripts/NAME.py and run
     python swx.py asm_check [--interference] [--motion DRIVER:FOLLOWER=RATIO,...] [--travel PART:AXIS:MIN:MAX] [--full] [--doc PATH]   held, mate errors, motion, travel
     python swx.py comp NAME [--full] [--doc PATH]          one component: origin, axes, box, mates, cylinder axes
@@ -86,7 +86,7 @@ def connect(port, wait=BUSY_WAIT):
             return None
 
 
-def call(cmd, args, only=None):
+def call(cmd, args, only=None, why=None):
     try:
         contract.check(cmd, args)
     except contract.ContractError as e:
@@ -113,7 +113,7 @@ def call(cmd, args, only=None):
             args = list(args)
             i = 0
             while i < len(args):
-                if args[i] in ("--timeout", "--doc"):
+                if args[i] in ("--timeout", "--doc", "--from"):
                     i += 2
                 elif args[i].startswith("--"):
                     i += 1
@@ -128,7 +128,7 @@ def call(cmd, args, only=None):
         if os.environ.get("SWX_PRIORITY") == "low":     # background agents: the user's own requests go first
             req["prio"] = 1
         if only:
-            req["only"] = only
+            req["only"], req["why"] = only, why
         owner = os.environ.get("SWX_OWNER")
         if owner:                        # one of several messages of the tab: `status` and Stop tell them apart
             req["owner"] = owner

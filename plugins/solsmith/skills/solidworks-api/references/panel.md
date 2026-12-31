@@ -82,8 +82,9 @@ result event), taskpane.log, agent/ (Claude's working folder).
 
 ## Messages side by side (`parallel.py`)
 Up to 3 messages run at once (settings.json `max_requests`), each its own Claude on the document that was active when it
-was sent, with its own card, clock and Stop. SolidWorks does one command at a time: the worker's queue. Waits: a second
-message on the same document, a model together with a drawing or assembly that uses it, a document that is not saved
+was sent, with its own card, clock and Stop. SolidWorks does one command at a time: the worker's queue. A message about
+the document being worked on goes into that work: Claude reads it after the command in progress, a script stops for it
+at its next `stage()`, and "Fix now" stops the script at once while its Claude goes on. Waits: a model together with a drawing or assembly that uses it, a document that is not saved
 yet. Two drawings run together, also of one model; a model is changed by one message at a time (`swx.py claim`).
 Buttons under an answer go on with that answer's document. Not yet run in a live SolidWorks (2026-12-31).
 

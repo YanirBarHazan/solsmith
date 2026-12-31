@@ -16,17 +16,29 @@ import swx
 
 # answers each message after a wait: "wait=0.5" in the text; the document comes from its own job file
 CLAUDE = r'''
-import json, os, re, sys, time
-for line in sys.stdin:
-    text = json.loads(line)["message"]["content"]
+import json, os, queue, re, sys, threading, time
+q = queue.Queue()
+threading.Thread(target=lambda: ([q.put(json.loads(x)) for x in sys.stdin], q.put(None)), daemon=True).start()
+def out(d): print(json.dumps(d), flush=True)
+def say(t): out({"type": "assistant", "message": {"content": [{"type": "text", "text": t}]}})
+sid, turn = "s-" + os.environ["SWX_OWNER"], 0
+while True:
+    m = q.get()
+    if m is None: break
+    out(dict(m, isReplay=True))
+    turn += 1
+    text = m["message"]["content"]
     job = json.load(open(os.environ["SWX_JOB"], encoding="utf-8"))
-    def out(d): print(json.dumps(d), flush=True)
-    out({"type": "system", "subtype": "init", "session_id": "s-" + os.environ["SWX_OWNER"]})
+    out({"type": "system", "subtype": "init", "session_id": sid})
     out({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "1", "name": "Bash", "input": {}}]}})
     time.sleep(float((re.findall(r"wait=([\d.]+)", text.split("</chat_state>")[-1]) or ["0"])[0]))
+    while "late" not in text and not q.empty():          # like Claude Code: handed over after the tool call
+        n = q.get()
+        out(dict(n, isReplay=True))
+        say("noted " + n["message"]["content"].split("\n")[1])
     a = "answer on %s\n[[APPROVE]]\n<state>\nstate of %s\n</state>" % (job["title"], job["title"])
-    out({"type": "assistant", "message": {"content": [{"type": "text", "text": a}]}})
-    out({"type": "result", "result": a, "session_id": "s-" + os.environ["SWX_OWNER"], "num_turns": 1, "usage": {}})
+    say(a)
+    out({"type": "result", "result": a, "session_id": sid, "num_turns": 1, "usage": {}})
 '''
 
 
@@ -123,37 +135,87 @@ def test_three_drawings_run_together_and_the_fourth_waits(tab):
     assert all(p.poll() is not None for p in procs)                   # no Claude process is left behind
 
 
-def test_the_same_document_goes_in_order_with_the_first_ones_state(tab):
+def test_a_message_about_the_same_document_goes_into_the_running_work(tab):
     b = tab
     b.on("a.SLDDRW")
-    b.send("first wait=0.4")
-    b.send("second")
-    b.send("third")
-    assert len(b.runs) == 1 and [r.text for r in b.waiting] == ["second", "third"]
+    b.send("first wait=0.7")
     b.on("b.SLDDRW")
-    b.send("other")
-    assert len(b.runs) == 2                                           # another drawing does not wait behind them
-    b.until(lambda: not b.runs and not b.waiting)
-    assert [x for p in b.prompts for x in ("first", "second", "third") if f"{x}" in p.split("</chat_state>")[-1]] == \
-        ["first", "second", "third"]
-    assert "state of a.SLDDRW" in next(p for p in b.prompts if "\n\nsecond" in p)
+    b.send("other wait=0.1")
+    b.on("a.SLDDRW")
+    b.send("make it wider")
+    assert len(b.runs) == 2 and not b.waiting and len(b.prompts) == 2           # no third Claude
+    box = os.path.join(tp.PANEL, "inbox", "r1.json")
+    assert os.path.exists(box) and any('id="note_1"' in h and "now:r1" in h for h in b.shown)
+    b.until(lambda: not b.runs)
+    assert b.el("note_1").innerText == tp.TXT["en"]["note_got"] and not os.path.exists(box)
+    assert sum("noted make it wider" in h for h in b.shown) == 1 and len(answers(b)) == 2
+    assert "make it wider" in json.load(open(tp.CHAT_STATE, encoding="utf-8"))["docs"][
+        parallel.norm(b.sel_info["path"])]["request"]
+
+
+def test_a_message_as_it_finishes_is_not_lost(tab):
+    """Written after the last tool call: Claude Code answers and goes on with it as the next turn."""
+    b = tab
+    b.on("a.SLDDRW")
+    b.send("late wait=0.5")
+    b.send("one more thing")
+    b.until(lambda: not b.runs)
+    assert len(answers(b)) == 2 and b.el("note_1").innerText == tp.TXT["en"]["note_got"]
+
+
+def test_a_message_its_claude_never_read_starts_by_itself(tab):
+    b = tab
+    b.on("a.SLDDRW")
+    b.send("x wait=30")
+    b.send("still wanted")
+    b.runs[0].claude.proc.kill()                                      # it died
+    b.until(lambda: len(b.prompts) == 2 and not b.runs)
+    assert "still wanted" in b.prompts[1] and len(answers(b)) == 1
+
+
+def test_fix_now_stops_the_script_and_keeps_claude(tab, monkeypatch):
+    b = tab
+    calls = []
+    monkeypatch.setattr(swx, "call", lambda cmd, args, **k: calls.append((cmd, k)) or {"ok": True, "result": {}})
+    b.on("a.SLDDRW")
+    b.send("x wait=0.6")
+    b.handle_flag("now:r1")                                           # nothing written: nothing stops
+    b.send("wrong side")
+    b.handle_flag("now:r1")
+    b.until(lambda: not b.runs)
+    assert [k for c, k in calls if c == "cancel"] == [{"only": "r1", "why": "correction"}]
+    assert len(b.prompts) == 1 and any("noted wrong side" in h for h in b.shown)
+
+
+def test_a_waiting_message_can_join_what_it_waits_for(tab):
+    b = tab
+    d = b.on("a.SLDDRW")
+    b.send("x wait=0.8")
+    part = b.on("p.SLDPRT")
+    b.uses_[d] = b.uses_[parallel.norm(d)] = ("p", part)
+    b.send("the wall is too thin")
+    assert len(b.waiting) == 1 and "join:r2" in b.el("runs").innerHTML
+    b.handle_flag("join:r2")
+    assert not b.waiting
+    b.until(lambda: not b.runs)
+    assert len(b.prompts) == 1 and any("the wall is too thin" in h and "noted" in h for h in b.shown)
 
 
 def test_stop_one_keeps_the_others(tab):
     b = tab
     b.on("a.SLDDRW")
     b.send("x wait=30")
-    b.send("after a")
+    b.send("not read")
     b.on("b.SLDDRW")
     b.send("y wait=0.6")
     p = b.runs[0].claude.proc
     b.handle_flag("stop:r1")
-    assert p.poll() is not None and [r.text for r in b.runs] == ["y wait=0.6", "after a"]      # the waiting one starts
+    assert p.poll() is not None and [r.text for r in b.runs] == ["y wait=0.6"]
+    assert b.el("note_1").innerText == tp.TXT["en"]["note_lost"]
     b.until(lambda: not b.runs)
-    assert len(answers(b)) == 2
+    assert len(answers(b)) == 1
     b.on("c.SLDDRW")
     b.send("z wait=30")
-    b.send("never")
     b.handle_flag("stop")
     assert not b.runs and not b.waiting and b.el("busy").style.display == "none"
 

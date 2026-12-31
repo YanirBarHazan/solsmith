@@ -491,3 +491,67 @@ def test_stop_of_one_message_leaves_the_others_command(worker, monkeypatch):
     t2.join(10)
     assert b2["r"]["ok"] and "second ran" in b2["r"]["printed"]
     assert swx.call("status", [])["result"]["waiting"] == []
+
+
+# ---------------------------------------------------------------- planned stop points for a message of the user
+STAGED = """
+made = []
+if stage('views', 1, 3):
+    made.append('views')
+if stage('dims', 2, 3):
+    made.append('dims')
+    open(FLAG, 'w').close()             # the user writes while this stage runs
+    made.append('dims done')
+if stage('table', 3, 3):
+    made.append('table')
+print(made)
+"""
+
+
+def staged(worker, monkeypatch):
+    os.makedirs(worker.dir / "inbox", exist_ok=True)
+    monkeypatch.setenv("SWX_OWNER", "r1")
+    flag = worker.dir / "inbox" / "r1.json"
+    return flag, script(worker.dir, "staged.py", STAGED.replace("FLAG", repr(str(flag))))
+
+
+def test_a_script_pauses_only_between_stages_and_goes_on_from_there(worker, monkeypatch):
+    flag, path = staged(worker, monkeypatch)
+    r = worker.swx.call("run", [path])
+    assert r["ok"] and r["result"]["paused_before"] == "table" and r["result"]["done"] == ["views", "dims"]
+    assert "--from" in r["result"]["go_on"] and "table" in r["result"]["go_on"]
+    assert worker.w.sw.CommandInProgress is False
+    flag.unlink()                                                  # Claude read the message
+    r = worker.swx.call("run", [path, "--from", "table"])
+    assert r["ok"] and r["printed"].strip() == "['table']"
+
+
+def test_without_a_message_the_stages_just_run(worker, monkeypatch):
+    _flag, path = staged(worker, monkeypatch)
+    monkeypatch.setenv("SWX_OWNER", "r2")                          # the message is for another one
+    r = worker.swx.call("run", [path])
+    assert r["ok"] and r["printed"].strip() == "['views', 'dims', 'dims done', 'table']"
+
+
+def test_from_a_stage_that_does_not_exist_says_so(worker):
+    path = script(worker.dir, "s.py", "if stage('views'):\n    print('built')\n")
+    r = worker.swx.call("run", [path, "--from", "veiws"])
+    assert r["ok"] is False and "no such stage" in str(r["result"]) and "views" in str(r["result"])
+    assert "built" not in r["printed"]
+
+
+def test_fix_now_stops_the_script_and_drops_what_it_queued(worker, monkeypatch):
+    swx = worker.swx
+    monkeypatch.setenv("SWX_OWNER", "r1")
+    t1, b1 = in_background(swx.call, "run", [script(worker.dir, "l.py", "while True:\n    pass\n")])
+    wait_busy(swx)
+    t2, b2 = in_background(swx.call, "run", [script(worker.dir, "n.py", "print('no')\n")])
+    t0 = time.time()
+    while swx.call("status", [])["result"]["waiting"] != ["r1"] and time.time() - t0 < 5:
+        time.sleep(0.02)
+    assert swx.call("cancel", [], only="r1", why="correction")["result"]["cancelled"]
+    t1.join(10)
+    t2.join(10)
+    assert b1["r"]["result"]["stopped"] == "correction" and "correct you" in b1["r"]["result"]["hint"]
+    assert b2["r"]["result"]["ran"] is False
+    assert swx.call("ping", [])["ok"]

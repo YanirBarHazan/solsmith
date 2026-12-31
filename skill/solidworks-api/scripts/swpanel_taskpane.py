@@ -24,6 +24,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import panel_files  # noqa: E402
@@ -189,6 +190,12 @@ TXT = {                      # every line the tab itself shows; panel.html holds
         "live_step": "שלב {n}",
         "no_doc_name": "בלי מסמך",
         "stopped_one": "נעצרה הבקשה על {t}.",
+        "note_wait": "Claude יקרא את זה בסוף השלב הנוכחי",
+        "note_now": "תקן עכשיו",
+        "note_now_ok": "עוצר את הסקריפט ומעביר לו",
+        "note_got": "התקבל",
+        "note_lost": "הבקשה נעצרה לפני ש-Claude קרא את זה",
+        "wait_join": "צרף לעבודה שרצה",
         "live_doc": "עובד על: {t}",
         "live_doc_note": "אפשר לעבור לקובץ אחר. הבקשה הזו נשארת על {t}.",
         "live_sw": "בסוליד עכשיו: {x}",
@@ -339,6 +346,12 @@ TXT = {                      # every line the tab itself shows; panel.html holds
         "live_step": "Step {n}",
         "no_doc_name": "no document",
         "stopped_one": "Stopped the request on {t}.",
+        "note_wait": "Claude reads this at the end of the current stage",
+        "note_now": "Fix now",
+        "note_now_ok": "Stopping the script and passing it on",
+        "note_got": "Received",
+        "note_lost": "The request was stopped before Claude read this",
+        "wait_join": "Add to the running work",
         "live_doc": "Working on: {t}",
         "live_doc_note": "You can switch to another file. This request stays on {t}.",
         "live_sw": "In SolidWorks now: {x}",
@@ -500,6 +513,8 @@ class ClaudeSession:
     def __init__(self, exe, out, effort="medium"):
         self.exe, self.out, self.effort = exe, out, effort
         self.job_file, self.owner = None, None
+        self.unread = {}                # uuid -> text: sent while it works, not read by Claude yet
+        self.lock = threading.Lock()    # `note` and the end of a turn: a message goes to a turn that still runs
         self.proc, self.dirs, self.busy, self.t0 = None, None, False, 0.0
         self.last_event, self.out_tokens = 0.0, 0     # progress for the working card and the no-progress check
 
@@ -508,6 +523,7 @@ class ClaudeSession:
 
     def _start(self, session, dirs):
         cmd = [self.exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+               "--replay-user-messages",      # each message comes back when Claude reads it (`unread`)
                "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
                "--append-system-prompt-file", os.path.join(AGENT, "PANEL_PROMPT.md"),
                "--permission-mode", "acceptEdits", "--allowedTools", *ALLOWED_TOOLS,
@@ -537,6 +553,23 @@ class ClaudeSession:
         self.proc.stdin.write(json.dumps(msg, ensure_ascii=False) + "\n")
         self.proc.stdin.flush()
 
+    def note(self, text):
+        """A message for the turn that runs now: Claude Code hands it over after the tool call in progress, or as
+        the next turn when Claude is just finishing. -> its id, or None when nothing runs any more."""
+        uid = str(uuid.uuid4())
+        with self.lock:
+            if not self.busy or self.proc is None or self.proc.poll() is not None:
+                return None
+            self.unread[uid] = text
+            try:
+                self.proc.stdin.write(json.dumps({"type": "user", "uuid": uid, "message": {
+                    "role": "user", "content": text}}, ensure_ascii=False) + "\n")
+                self.proc.stdin.flush()
+            except (OSError, ValueError):
+                del self.unread[uid]
+                return None
+        return uid
+
     def _read(self, proc):
         try:
             for line in proc.stdout:
@@ -562,6 +595,10 @@ class ClaudeSession:
                         elif blk.get("type") == "tool_use":
                             self.out.put(("step", {"id": blk.get("id"), "tool": blk.get("name"),
                                                    "input": blk.get("input", {})}))
+                elif t == "user" and ev.get("uuid") in self.unread:
+                    with self.lock:
+                        del self.unread[ev["uuid"]]
+                    self.out.put(("note_read", ev["uuid"]))
                 elif t == "user":                       # tool results: mark the step done / failed
                     content = ev.get("message", {}).get("content", [])
                     for blk in content if isinstance(content, list) else []:
@@ -576,7 +613,10 @@ class ClaudeSession:
                                              "cost": ev.get("total_cost_usd")}))
                     for dn in ev.get("permission_denials") or []:
                         self.out.put(("raw", "DENIED " + json.dumps(dn, ensure_ascii=False)[:250]))
-                    self.busy = False
+                    with self.lock:
+                        if self.unread:         # written while it finished: Claude Code goes on with it by itself
+                            continue
+                        self.busy = False
                     self.out.put(("end", 0))
         except Exception as e:
             self.out.put(("error", repr(e)[:300]))
@@ -714,7 +754,8 @@ class Request:
 
     def __init__(self, rid=None):
         self.id, self.text, self.sel, self.attach, self.reply_to = rid, "", None, [], None
-        self.dead, self.saved, self.t0, self.why, self.live_html = False, None, time.time(), None, None
+        self.dead, self.saved, self.t0, self.behind, self.live_html = False, None, time.time(), None, None
+        self.notes = {}                 # uuid -> (number in the page, text, files) of a message sent while it works
         for k, v in self.FIELDS.items():
             setattr(self, k, [] if k == "steps" else v)
 
@@ -858,7 +899,7 @@ class Bridge:
             threading.Thread(target=req.claude.kill, daemon=True).start()       # answered: its process has no more use
         if req.id:
             parallel.release(req.id, PANEL)
-            for f in (os.path.join(JOBS_DIR, f"{req.id}.json"), os.path.join(PANEL, f"last_run_{req.id}.txt")):
+            for f in (os.path.join(JOBS_DIR, f"{req.id}.json"), os.path.join(PANEL, "inbox", f"{req.id}.json"), os.path.join(PANEL, f"last_run_{req.id}.txt")):
                 try:
                     os.remove(f)
                 except OSError:
@@ -867,6 +908,59 @@ class Bridge:
             for old in list(self.answered)[:-30]:
                 del self.answered[old]
             self.write_running()
+
+    # ---- a message for work that is running
+    def joins(self):
+        """The running message on the document in front now: what the user writes goes to it."""
+        info = self.sel_info if isinstance(self.sel_info, dict) else {}
+        path, title = parallel.norm(info.get("path")), info.get("doc")
+        for r in self.running():
+            job = r.job or {}
+            if r.id and ((path and parallel.norm(job.get("doc")) == path) or
+                         (not path and title and not job.get("doc") and job.get("title") == title)):
+                return r
+        return None
+
+    def note(self, req, text, files, sel):
+        """Hand `text` to the Claude that works on `req`. -> False when it has just finished."""
+        extra = {"selection": sel} if isinstance(sel, dict) and sel.get("n") else {}
+        if files:
+            extra["attached_files"] = files
+        msg = "<message_while_you_work>\n" + text + "\n</message_while_you_work>" + \
+            ("\n" + json.dumps(extra, ensure_ascii=False, separators=(",", ":")) if extra else "")
+        box = os.path.join(PANEL, "inbox", f"{req.id}.json")
+        try:                            # first the flag: a script asks for it at its next planned stop (swctl.Stages)
+            os.makedirs(os.path.dirname(box), exist_ok=True)
+            write_json(box, {"t": time.time()})
+        except OSError as e:
+            log(f"inbox: {e!r}"[:200])
+        uid = req.claude.note(msg)
+        if uid is None:
+            self.empty_inbox(req)
+            return False
+        self.notes_n = self.__dict__.get("notes_n", 0) + 1
+        req.notes[uid] = (self.notes_n, text, files)
+        req.last_request = (req.last_request + " / " + text)[-1500:]
+        log(f"note to {req.id}: chars={len(text)}")
+        return True
+
+    def note_line(self, req):
+        n = list(req.notes.values())[-1][0]
+        return (f'<div class="nt" id="note_{n}">{esc(self.t("note_wait"))} '
+                f'<a onclick="act(\'now:{req.id}\')">{esc(self.t("note_now"))}</a></div>')
+
+    def note_state(self, note, key):
+        try:
+            self.el(f"note_{note[0]}").innerText = self.t(key)
+        except Exception:               # the chat was cleared meanwhile
+            pass
+
+    def empty_inbox(self, req):
+        if not req.notes:
+            try:
+                os.remove(os.path.join(PANEL, "inbox", f"{req.id}.json"))
+            except OSError:
+                pass
 
     def start_waiting(self):
         todo, self.waiting = self.waiting, []
@@ -891,6 +985,8 @@ class Bridge:
         for r in self.waiting:
             rows.append(f'<div class="run wait"><div class="rh"><span class="bt" title="{esc(r.text[:200])}">'
                         f'{esc(self.t("wait_card"))}: {esc(shown_name(r.title()) or self.t("no_doc_name"))}</span>'
+                        + (f'<button class="rstop" onclick="act(\'join:{r.id}\')">{esc(self.t("wait_join"))}</button>'
+                           if r.behind and r.behind.alive() else "") +
                         f'<button class="rstop" onclick="act(\'drop:{r.id}\')">{esc(self.t("wait_drop"))}</button></div></div>')
         self.el("runs").innerHTML = "".join(rows)
         self.el("busy").style.display = "block" if rows else "none"
@@ -1365,6 +1461,18 @@ class Bridge:
             self.bubble(self.t("no_cli"), "ai err")
             return
         self.selection()
+        run = self.joins() if echo and reply_to is None else None
+        if run:                         # Claude is working on this document: the message goes into that work
+            files = self.attach
+            if self.note(run, text, files, self.sel_info):
+                self.attach = []
+                self.show_info()
+                self.tag = run.title()
+                self.bubble(text, "me", card=self.img_card([a for a in files if a.lower().endswith(panel_files.IMAGES)])
+                            + self.note_line(run))
+                self.chatlog("user", text)
+                self.tag = None
+                return
         self.seq += 1
         req = self.cur = Request(f"r{self.seq}")
         req.text, req.reply_to, req.sel = text, reply_to, self.sel_info
@@ -1387,6 +1495,7 @@ class Bridge:
             self.start(req)
             return
         self.waiting.append(req)
+        req.behind = b if b != "max" and reply_to is None and echo else None
         unsaved = b != "max" and not all(os.path.isfile((x.job or {}).get("doc") or "") for x in (req, b))
         self.sys(self.t("wait_max", n=len(self.running())) if b == "max" else
                  self.t("wait_alone" if unsaved else "wait_same", t=shown_name(b.title()) or self.t("no_doc_name")))
@@ -1677,6 +1786,8 @@ class Bridge:
             self.waiting = []
         for r in rs:
             r.dead = True
+            for n in r.notes.values():
+                self.note_state(n, "note_lost")
             self.ended(r)
         self.show_runs()                    # first: ending the processes takes a moment
         for r in rs:
@@ -1714,6 +1825,16 @@ class Bridge:
                            creationflags=subprocess.CREATE_NO_WINDOW)
         if self.worker is proc:
             self.worker = None
+
+    def stop_for_note(self, rid):
+        """Stop only the script of this message (or what it has in the queue). Its Claude stays and reads the user's
+        message next. Between commands there is nothing to stop: it reads it at once anyway."""
+        try:
+            import swx
+            r = swx.call("cancel", [], only=rid, why="correction")
+            log(f"fix now {rid}: {str(r.get('result'))[:200]}")
+        except Exception as e:
+            log(f"fix now {rid}: {e!r}"[:200])
 
     def handle_flag(self, flag):
         if flag == "send":
@@ -1766,6 +1887,18 @@ class Bridge:
                 self.chatlog("system", "stopped")
                 self.tag = None
                 self.start_waiting()
+        elif flag.startswith("now:"):           # "Fix now": its script stops, its Claude goes on with the message
+            r = next((x for x in self.running() if x.id == flag[4:]), None)
+            if r and r.notes:
+                for n in r.notes.values():
+                    self.note_state(n, "note_now_ok")
+                threading.Thread(target=self.stop_for_note, args=(r.id,), daemon=True).start()
+        elif flag.startswith("join:"):          # it waits for work it is really about: into that work
+            r = next((x for x in self.waiting if x.id == flag[5:]), None)
+            if r and r.behind and r.behind.alive() and self.note(r.behind, f"(about {r.title()}) {r.text}", r.attach, r.sel):
+                self.waiting.remove(r)
+                self.sys(self.t("note_wait"))
+                self.show_runs()
         elif flag.startswith("drop:"):          # a message that has not started yet
             r = next((x for x in self.waiting if x.id == flag[5:]), None)
             if r:
@@ -2129,8 +2262,19 @@ class Bridge:
         elif kind == "error":
             self.bubble(p, "ai err")
             log(f"error: {p}")
+        elif kind == "note_read":
+            n = self.req().notes.pop(p, None)
+            if n:
+                self.note_state(n, "note_got")
+            self.empty_inbox(self.req())
         elif kind == "end":
-            self.ended(self.req())
+            lost, me = list(self.req().notes.values()), self.req()
+            self.ended(me)
+            for _n, text, files in lost:        # its Claude ended before it read them: a message of their own
+                self.attach, keep = files, self.attach
+                self.send(text, echo=False, reply_to=me)
+                self.attach = keep
+            me.notes = {}
             summary, self.carry_ready = self.carry_ready, None
             if summary:
                 self.new_chat()
@@ -2248,6 +2392,7 @@ class Bridge:
 
     def loop(self):
         parallel.release(None, PANEL)       # what a tab that ended left behind
+        shutil.rmtree(os.path.join(PANEL, "inbox"), ignore_errors=True)
         self.write_running()
         self.show_info()
         self.replay()          # nothing to replay: the page shows its first screen (greeting, tour, privacy lines)
