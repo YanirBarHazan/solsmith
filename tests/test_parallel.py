@@ -392,7 +392,7 @@ def test_the_pro_offer_waits_for_a_message_whose_answer_asks_nothing(tab, monkey
     """Each message has its own state: the offer held back by a question goes to the next message, once."""
     b = tab
     b.pro_line, offers, asks = "PRO: not active", [], [True, False, False]
-    monkeypatch.setattr(tp.Bridge, "pro_card", lambda self: offers.append(1))
+    b.pro_card = lambda: offers.append(1)
     monkeypatch.setattr(tp.panel_steps, "asks", lambda t: asks.pop(0))
     b.on("a.SLDPRT")
     for n in (0, 1, 1):
