@@ -514,6 +514,8 @@ class ClaudeSession:
     def _read(self, proc):
         try:
             for line in proc.stdout:
+                if proc is not self.proc:       # stopped or replaced: what is left of its output is not shown
+                    return
                 line = line.strip()
                 if not line:
                     continue
@@ -1407,6 +1409,26 @@ class Bridge:
         for f in fs or ():
             self.add_files(lambda: [panel_files.save_copy(f, self.att_dir())], os.path.basename(f))
 
+    def halt(self):
+        """End the running request and its "working" card. A killed Claude sends no "end" event, so the card stayed
+        with its clock running and the user pressed Stop again and again (logs: up to 3 times in 20 s). What Claude
+        had already sent for this request is dropped too: it would show after "stopped"."""
+        if not (self.run_ and self.run_.is_alive()):
+            return
+        self.busy(False)                    # first: ending the process takes a moment
+        self.run_.kill()
+        self.wstat, self.np_asked, self.carry_pending = None, False, False
+        keep = []
+        try:
+            while True:
+                ev = self.q.get_nowait()
+                if ev[0] not in ("text", "step", "step_done", "result", "end", "error"):
+                    keep.append(ev)
+        except queue.Empty:
+            pass
+        for ev in keep:
+            self.q.put(ev)
+
     STOP_GRACE = 10     # seconds a stopped script may stay inside one SolidWorks call before the worker is killed
 
     def stop_worker_script(self, proc):
@@ -1479,8 +1501,7 @@ class Bridge:
         elif flag == "stop" and (self.run_ or self.mgr):
             if self.mgr:
                 self.mgr.stop_all()
-            if self.run_:
-                self.run_.kill()
+            self.halt()
             # a script may be running in the worker (also one this tab did not start): stop it, keep the worker
             threading.Thread(target=self.stop_worker_script, args=(self.worker,), daemon=True).start()
             self.sys(self.t("stopped"))
@@ -1565,8 +1586,7 @@ class Bridge:
             self.bubble(self.t("logout_q"), card=self.card([("logout_yes", self.t("logout_btn"), "ok"),
                                                             ("noop", self.t("later_btn"), "no")]))
         elif flag == "logout_yes" and self.exe:
-            if self.run_ and self.run_.is_alive():
-                self.run_.kill()
+            self.halt()
             try:
                 r = subprocess.run([self.exe, "auth", "logout"], capture_output=True, encoding="utf-8",
                                    errors="replace", timeout=30, creationflags=subprocess.CREATE_NO_WINDOW)
@@ -1832,8 +1852,7 @@ class Bridge:
             self.mgr.clear_finished()
         self.ag = {}
         self.show_agents()
-        if self.run_ and self.run_.is_alive():
-            self.run_.kill()
+        self.halt()
         self.set.pop("session", None)
         self.save_settings()
         self.sess_tokens, self.newchat_offered = 0, False
@@ -1908,8 +1927,7 @@ class Bridge:
 
     def resume(self, sid):
         """Open an earlier chat: its messages come back from the local log, and the next message continues it."""
-        if self.run_ and self.run_.is_alive():
-            self.run_.kill()
+        self.halt()
         self.set["session"] = sid
         self.save_settings()
         self.el("chat").innerHTML = ""

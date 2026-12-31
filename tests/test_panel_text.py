@@ -156,3 +156,44 @@ def test_clipboard_picture_becomes_a_png():
         pass
     else:
         raise AssertionError
+
+
+# ---------------------------------------------------------------- Stop closes the "working" card
+def test_stop_closes_the_working_card_and_drops_the_rest(monkeypatch, tmp_path):
+    """A real process stands in for Claude: it is killed in the middle of a turn and never says "end"."""
+    import queue
+    import subprocess
+    import sys
+    import threading
+    import time
+    monkeypatch.setattr(tp, "log", lambda s: None)
+    b = tp.Bridge.__new__(tp.Bridge)
+    b.q, b.lang, b.mgr, b.worker, b.card, b.said = queue.Queue(), "en", None, None, [], []
+    b.busy = b.card.append
+    b.sys = b.said.append
+    b.chatlog = lambda *a: None
+    b.stop_worker_script = lambda proc: None
+    code = ("import time\nwhile True:\n print('{\"type\":\"assistant\",\"message\":{\"content\":"
+            "[{\"type\":\"text\",\"text\":\"more\"}]}}', flush=True)\n time.sleep(0.01)")
+    c = tp.ClaudeSession("x", b.q)
+    c.proc = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, encoding="utf-8")
+    p, c.busy = c.proc, True
+    reader = threading.Thread(target=c._read, args=(p,), daemon=True)
+    reader.start()
+    b.run_ = c
+    t = time.time()
+    while b.q.empty() and time.time() - t < 10:
+        time.sleep(0.02)
+    b.q.put(("agent", {"id": "a1"}))            # not part of the stopped request: kept
+    b.handle_flag("stop")
+    reader.join(5)
+    assert b.card == [False] and b.said == [tp.TXT["en"]["stopped"]] and not c.is_alive() and p.poll() is not None
+    left = []
+    while not b.q.empty():
+        left.append(b.q.get()[0])
+    assert left == ["agent"]
+
+
+def test_every_way_to_end_a_request_closes_the_card():
+    src = open(tp.__file__, encoding="utf-8").read()
+    assert src.count("self.run_.kill()") == 1           # only in halt()
