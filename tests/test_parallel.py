@@ -73,11 +73,12 @@ def tab(tmp_path, monkeypatch):
         threading.Thread(target=self._read, args=(self.proc,), daemon=True).start()
     monkeypatch.setattr(tp.ClaudeSession, "_start", start)
     real = tp.ClaudeSession.send
-    monkeypatch.setattr(tp.ClaudeSession, "send", lambda self, p, s, d: (prompts.append(p), real(self, p, s, d)))
+    monkeypatch.setattr(tp.ClaudeSession, "send", lambda self, p, s, d, **k: (prompts.append(p), real(self, p, s, d, **k)))
     b = tp.Bridge.__new__(tp.Bridge)
     b.q, b.lang, b.set, b.exe = queue.Queue(), "en", {"save_dir": str(tmp_path / "save")}, "x"
     b.cur, b.tag, b.runs, b.waiting, b.answered, b.seq, b.shared = tp.Request(), None, [], [], {}, 0, None
     b.agent_req = b.agent_report = b.mgr = b.worker = b.wstat = b.upload = None
+    b.slow_cards = set()
     b.attach, b.doc_dirs, b.ag, b.pro_line, b.sel_info = [], [], {}, None, None
     b.el, b.prompts = Page(), prompts
     b.uses_ = {}
@@ -366,6 +367,7 @@ def test_after_a_crash_the_next_message_knows_what_was_cut(tab):
     assert b.lost_work() is None
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows paths")
 def test_read_rules_open_the_project_and_nothing_wide():
     home = os.path.expanduser("~")
     r = tp.read_rules([r"C:\_PDM_\Job 1\Work\Drawings", r"C:\_PDM_\Job 1\Work\Models", r"C:\Parts",

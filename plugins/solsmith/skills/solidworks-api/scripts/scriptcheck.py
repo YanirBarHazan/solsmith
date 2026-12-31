@@ -1,9 +1,10 @@
 """Check a script before the worker runs it, and explain a failure after. Standard library only (no SolidWorks):
 the library's names are read from its source files, not imported.
 
-    precheck(source, path)   -> None, or raises ScriptCheckError: a syntax error, or a call to a library name
-                                that does not exist (`pb.extrud(...)`, `asmtools.check_interferance(...)`) - found
-                                in milliseconds instead of after half a part was built
+    precheck(source, path)   -> None, or raises ScriptCheckError: a syntax error, a call to a library name that does
+                                not exist (`pb.extrud(...)`), or a call whose arguments cannot fit the function
+                                (`s.circle("D")`, `pb.extrude("SK", "T")`) - every problem of the script at once,
+                                in milliseconds, instead of one per run after half a part was built
     explain(exc, path)       -> dict for the model: the script line that failed, where in the library, the error,
                                 and the pitfall it matches in references/pitfalls.md (with its fix)
 
@@ -95,6 +96,73 @@ def class_names(fname, cls):
     return names | set(dir(object))
 
 
+# ---------------------------------------------------------------- the library's signatures, from its source
+def _defs(body, name):
+    return [n for n in _top_level(body) if getattr(n, "name", None) == name
+            and isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))]
+
+
+def find_def(fname, name, cls=None):
+    """The one definition of a library function / class (cls: of that class's method), or None: not defined there,
+    defined twice, or decorated (the decorator may change its arguments)."""
+    body = _tree(fname).body
+    if cls:
+        c = _defs(body, cls)
+        if len(c) != 1:
+            return None
+        body = c[0].body
+    d = _defs(body, name)
+    if len(d) != 1 or (d[0].decorator_list and not all(
+            ast.unparse(x) in ("contextmanager", "contextlib.contextmanager") for x in d[0].decorator_list)):
+        return None
+    return d[0]
+
+
+def params(node, bound=False):
+    """[(name, default source or None, kind)] - kind "pos", "*", "kw", "**". bound: without self."""
+    a = node.args
+    pos = a.posonlyargs + a.args
+    ds = [None] * (len(pos) - len(a.defaults)) + [ast.unparse(d) for d in a.defaults]
+    out = [(x.arg, d, "pos") for x, d in zip(pos, ds)][1 if bound else 0:]
+    if a.vararg:
+        out.append((a.vararg.arg, None, "*"))
+    out += [(x.arg, ast.unparse(d) if d is not None else None, "kw") for x, d in zip(a.kwonlyargs, a.kw_defaults)]
+    if a.kwarg:
+        out.append((a.kwarg.arg, None, "**"))
+    return out
+
+
+def signature(node, bound=False, name=None):
+    """`extrude(sketch, depth, name, reverse=False, mode='blind')`"""
+    ps = [("" if k in ("pos", "kw") else k) + n + (f"={d}" if d is not None else "")
+          for n, d, k in params(node, bound)]
+    return f"{name or node.name}({', '.join(ps)})"
+
+
+def call_problem(node, call, bound=False):
+    """What is wrong with the arguments of this call, or None. A call with *args / **kwargs is not judged."""
+    if any(isinstance(a, ast.Starred) for a in call.args) or any(k.arg is None for k in call.keywords):
+        return None
+    ps = params(node, bound)
+    pos = [n for n, _, k in ps if k == "pos"]
+    names = {n for n, _, k in ps if k in ("pos", "kw")}
+    kinds = {k for _, _, k in ps}
+    given = pos[:len(call.args)]
+    if len(call.args) > len(pos) and "*" not in kinds:
+        return f"takes at most {len(pos)} positional arguments, {len(call.args)} given"
+    kw = [k.arg for k in call.keywords]
+    unknown = [k for k in kw if k not in names]
+    if unknown and "**" not in kinds:
+        return f"has no argument {', '.join(unknown)}"
+    twice = [k for k in kw if k in given]
+    if twice:
+        return f"gets {', '.join(twice)} twice"
+    missing = [n for n, d, k in ps if k in ("pos", "kw") and d is None and n not in given and n not in kw]
+    if missing:
+        return f"misses {', '.join(missing)}"
+    return None
+
+
 # ---------------------------------------------------------------- precheck
 def _close(name, known):
     m = difflib.get_close_matches(name, sorted(n for n in known if not n.startswith("__")), n=3, cutoff=0.6)
@@ -163,7 +231,7 @@ def precheck(source, path="<script>"):
             del kind[name]
     _sketch_pass(tree, kind, rebound)              # sketches: after the builders are known
 
-    problems = []
+    problems = _call_problems(tree, kind)
     for n in ast.walk(tree):
         if not (isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Load) and isinstance(n.value, ast.Name)):
             continue
@@ -182,8 +250,82 @@ def precheck(source, path="<script>"):
             problems.append(f"line {n.lineno}: {n.value.id}.{n.attr} - {label} has no {n.attr}"
                             f"{_close(n.attr, known)}")
     if problems:
-        raise ScriptCheckError("the script calls names the library does not have (nothing was run):\n  "
-                               + "\n  ".join(sorted(set(problems), key=lambda p: int(p.split()[1].rstrip(":")))))
+        rows = sorted(set(problems), key=lambda p: int(p.split()[1].rstrip(":")))
+        more = [f"... and {len(rows) - MAX_PROBLEMS} more"] if len(rows) > MAX_PROBLEMS else []
+        raise ScriptCheckError("the script does not fit the library (nothing was run; fix all of these, then run "
+                               "again):\n  " + "\n  ".join(rows[:MAX_PROBLEMS] + more))
+
+
+MAX_PROBLEMS = 12
+
+
+def _own_names(tree):
+    """Names the script defines itself (def / class) - anywhere, so a local function never gets a library check."""
+    return {n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
+
+
+def _call_problems(tree, kind):
+    """Calls into the library whose arguments cannot fit the function: the TypeError they would raise, before the
+    run and all of them together."""
+    own, stored, imported = _own_names(tree), set(), {}
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)):
+            stored.add(n.id)
+        elif isinstance(n, ast.arg):
+            stored.add(n.arg)
+        elif isinstance(n, ast.ExceptHandler) and n.name:
+            stored.add(n.name)
+        elif isinstance(n, (ast.Import, ast.ImportFrom)):
+            lib = isinstance(n, ast.ImportFrom) and not n.level and n.module in MODULES
+            for a in n.names:
+                name = (a.asname or a.name).split(".")[0]
+                imported.setdefault(name, set()).add((n.module, a.name) if lib else None)
+    # `obj.name = ...`: the script replaces a library function, its calls are its own business
+    patched = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute) and isinstance(n.ctx, ast.Store)}
+
+    def target(f):
+        """(definition node, bound, label) of the library function a call goes to, or None."""
+        if isinstance(f, ast.Name):
+            if f.id in own or f.id in stored:
+                return None
+            src = imported.get(f.id)
+            if src is None:
+                src = {("swcad", "PartBuilder")} if f.id == "PartBuilder" else set()
+            if len(src) != 1 or None in src:
+                return None
+            (mod, name), = src
+            return definition(mod, name, f.id)
+        if not (isinstance(f, ast.Attribute) and isinstance(f.value, ast.Name)) or f.attr in patched:
+            return None
+        k = kind.get(f.value.id)
+        if k is None or f.value.id in own:
+            return None
+        label = f"{f.value.id}.{f.attr}"
+        if k[0] == "module":
+            return definition(k[1], f.attr, label)
+        if k[0] == "object":
+            fname, cls = CLASSES[k[1]]
+            d = find_def(fname, f.attr, cls)
+            return (d, True, label) if isinstance(d, ast.FunctionDef) else None
+        return None
+
+    def definition(mod, name, label):
+        d = find_def(MODULES[mod], name)
+        if isinstance(d, ast.ClassDef):
+            if d.bases:
+                return None
+            d = find_def(MODULES[mod], "__init__", name)
+            return (d, True, label) if d is not None else None
+        return (d, False, label) if d is not None else None
+
+    out = []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Call):
+            t = target(n.func)
+            why = call_problem(t[0], n, t[1]) if t else None
+            if why:
+                out.append(f"line {n.lineno}: {t[2]} {why} - {signature(t[0], t[1], t[2])}")
+    return out
 
 
 def _sketch_pass(tree, kind, rebound):
@@ -254,9 +396,57 @@ def pitfalls():
     return out
 
 
+ARG_ERROR = re.compile(r"(?:(\w+)\.)?(\w+)\(\) (?:missing|takes|got)")
+
+
+def _arg_signature(text):
+    """The library signature behind Python's own `f() missing 1 required positional argument`, or None."""
+    m = ARG_ERROR.search(text)
+    if not m:
+        return None
+    cls, name = m.groups()
+    found = []
+    if cls in CLASSES:
+        d = find_def(CLASSES[cls][0], name, cls)
+        found = [signature(d, True, f"{cls}.{name}")] if isinstance(d, ast.FunctionDef) else []
+    elif not cls:
+        for mod, fname in MODULES.items():
+            d = find_def(fname, name)
+            if isinstance(d, ast.FunctionDef):
+                found.append(f"{mod}.{signature(d)}")
+    return found[0] if len(found) == 1 else None
+
+
+WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]{5,}")
+PLAIN = {"import", "return", "lambda", "result", "append", "script", "object", "attribute", "TypeError", "ValueError",
+         "RuntimeError", "AttributeError", "AssertionError", "KeyError", "NameError", "IndexError", "failed",
+         "assert", "format", "exception", "Exception", "occurred", "argument", "arguments", "positional", "required",
+         "missing", "Python", "assembly", "sketch", "feature", "extrude", "PartBuilder", "component"}
+
+
+def _lessons(text, limit=2):
+    """What already worked on this machine for the calls named in the failure (learned.py): the lookup the next
+    step would otherwise be."""
+    try:
+        import learned
+        rows = list(reversed(learned.rows()))
+    except Exception:
+        return []
+    words = {w.lower() for w in WORD.findall(text) if w not in PLAIN}
+    out, seen = [], set()
+    for r in rows:
+        have = {w.lower() for w in WORD.findall(" ".join(str(r.get(k, "")) for k in ("topic", "worked", "failed")))}
+        if words & have and r.get("topic") and r["topic"] not in seen and r.get("worked"):
+            seen.add(r["topic"])
+            out.append(learned.line(r)[:300])
+            if len(out) >= limit:
+                break
+    return out
+
+
 def explain(exc, path=None, tb=None):
     """A failed script, said so the next attempt can be right: the script's own line, the library frame below
-    it, the error, and a matching pitfall."""
+    it, the error, the signature it missed, a matching pitfall and what worked here before."""
     tb = tb or exc.__traceback__
     frames = traceback.extract_tb(tb) if tb is not None else []
     out = {"error": f"{type(exc).__name__}: {exc}"[:800]}
@@ -292,5 +482,17 @@ def explain(exc, path=None, tb=None):
             if p:
                 out["pitfall"] = f"pitfalls.md {num}: {p}"
             break
-    out["traceback"] = "".join(traceback.format_list(frames[-4:]))[-1200:]
+    if isinstance(exc, TypeError) and "signature" not in out:
+        sig = _arg_signature(str(exc))
+        if sig:
+            out["signature"] = sig
+    known_here = _lessons(f"{str(exc)[:300]} {out.get('script_line', '')} {out.get('in_library', '')}")
+    if known_here:
+        out["worked_here"] = known_here
+    # the script line and the library line are already above: the raw frames only when neither is known
+    if "script_line" not in out:
+        out["traceback"] = "".join(traceback.format_list(frames[-4:]))[-1200:]
+    elif len(frames) - frames.index(mine[-1]) > 3:         # deep in the library: the calls between the two
+        out["traceback"] = " > ".join(f"{os.path.basename(g.filename)}:{g.lineno} {g.name}"
+                                      for g in frames[frames.index(mine[-1]) + 1:][-6:])
     return out

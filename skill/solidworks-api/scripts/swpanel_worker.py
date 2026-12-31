@@ -950,7 +950,7 @@ class Worker:
                 raise RuntimeError(f"script exit {e.code}")
         finally:
             c.BACKGROUND = old_bg
-        return None
+        return script_answer(ns)
 
     def close(self, args):
         """close --under DIR | --doc PATH: close background documents (hidden, saved) - a finished agent's parts,
@@ -1272,6 +1272,20 @@ def _execute(w, cmd, args):
     if logged:
         daylog.end(w.sw, T, ok=True)
     return True, res, buf.getvalue()
+
+
+def script_answer(ns):
+    """`result = {...}` of a run script, as plain data for the answer (the prompts promise it; until 2026-12-30 it was
+    dropped and Claude ran the script again with prints). COM objects become text; a module, function or class
+    that happens to be called `result` is no answer."""
+    res = ns.get("result")
+    if res is None or callable(res) and not isinstance(res, (str, int, float, dict, list, tuple)):
+        return None
+    import brief
+    try:
+        return brief.brief(res, list_max=400)
+    except Exception as e:                  # an object that breaks when read: say so, the script itself worked
+        return f"result could not be read: {type(e).__name__}: {e}"[:300]
 
 
 def serve(worker=None):

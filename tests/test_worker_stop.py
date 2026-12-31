@@ -276,6 +276,15 @@ def test_a_misspelled_library_call_is_refused_before_anything_runs(worker):
     assert "ran" not in r["printed"]                               # not one line of it ran
 
 
+def test_a_scripts_result_comes_back(worker):
+    """The prompts say `result = {...}` is the answer; until 2026-12-30 the worker dropped it."""
+    def run(code):
+        return worker.swx.call("run", [script(worker.dir, "res.py", code)])
+    assert run("result = {'v': 1.23456789, 'none': None, 'o': sw}\n")["result"]["v"] == 1.23457
+    assert run("result = 0\n")["result"] == 0
+    assert run("x = 1\n")["result"] is None and run("def result():\n    pass\n")["result"] is None
+
+
 def test_a_script_saved_with_a_bom_runs(worker):
     p = worker.dir / "bom.py"
     p.write_bytes("\ufeffprint('bom ok')\n".encode("utf-8"))

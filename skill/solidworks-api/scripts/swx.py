@@ -443,7 +443,9 @@ def help_text(name=""):
         d = ast.get_docstring(n) or ""
         return d.strip().split("\n")[0][:140]
     for n in tree.body:
-        if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and not n.name.startswith("_"):
+        shown = not n.name.startswith("_") or n.name == "_Sketch" if isinstance(n, (ast.FunctionDef, ast.ClassDef)) \
+            else False                      # _Sketch: what `with pb.sketch(...) as s` gives, every part script uses it
+        if shown:
             if func and n.name != func:
                 if isinstance(n, ast.ClassDef):
                     for m in n.body:
