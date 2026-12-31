@@ -293,3 +293,48 @@ def test_powershell_can_parse_the_installer_and_the_update_line(tmp_path):
 def test_file_tools_are_not_allowed_on_every_path():
     """A bare "Write" / "Edit" in the allow-list means any path; acceptEdits covers the working folders."""
     assert not {t.split("(")[0] for t in tp.ALLOWED_TOOLS} & {"Write", "Edit", "NotebookEdit"}
+
+
+# ---------------------------------------------------------------- the mailed code
+def test_the_code_from_the_mail_comes_before_the_payment(pro):
+    pl.save({"machine": pl.machine_hash(), "claim": "old", "claim_email": "a@b.co"})        # an earlier try, maybe paid
+    pro["is"] = (200, {"ok": True, "status": "code", "claim": "new", "pay_url": "https://x/pay"})
+    assert pl.claim_start("A@b.co")["status"] == "code"
+    assert pl.load()["claim"] == "old" and pl.code_waiting() == "a@b.co"                    # still polled until the code is in
+    pro["is"] = (403, {"ok": False, "error": "wrong_code", "tries_left": 4})
+    assert pl.claim_verify("000000") == {"ok": False, "status": "wrong_code", "tries_left": 4}
+    assert pl.code_waiting() == "a@b.co"
+    pro["is"] = lambda path, body: (200, {"ok": True, "status": "pending", "pay_url": "https://x/pay"}) if (
+        path, body["claim"], body["code"]) == ("/v1/claim/verify", "new", "123456") else (500, {})
+    assert pl.claim_verify("123456") == {"ok": True, "status": "pending", "pay_url": "https://x/pay"}
+    assert pl.load()["claim"] == "new" and pl.code_waiting() is None
+    assert pl.claim_verify("123456")["status"] == "code_expired"                            # nothing to confirm any more
+
+
+def test_an_old_code_is_not_asked_for_again(pro):
+    pl.save({"machine": pl.machine_hash(), "claim_new": "x", "claim_new_email": "a@b.co", "claim_new_at": int(time.time()) - 31 * 60})
+    assert pl.code_waiting() is None
+
+
+def test_already_paid_turns_on_right_after_the_code(pro):
+    pl.save({"machine": pl.machine_hash(), "claim_new": "x", "claim_new_email": "a@b.co", "claim_new_at": int(time.time())})
+    pro["is"] = lambda path, body: {
+        "/v1/claim/verify": (200, {"ok": True, "status": "ready"}),
+        "/v1/claim/poll": (200, {"ok": True, "status": "done", "key": "SWP-NEW", "token": "t.s", "plan": "pro"}),
+    }.get(path, (200, {"current": True}))
+    assert pl.claim_verify("123456")["status"] == "done"
+    assert pl.load()["key"] == "SWP-NEW"
+
+
+def test_the_tab_opens_the_payment_only_after_the_code(monkeypatch):
+    b = tp.Bridge.__new__(tp.Bridge)
+    b.lang, b.q, b.claim_thread, page, opened, said = "he", queue.Queue(), None, [], [], []
+    b.add, b.sys, b.el = page.append, said.append, lambda i: None
+    monkeypatch.setattr(tp, "open_web", opened.append)
+    monkeypatch.setattr(tp, "claim_wait", lambda q: None)
+    b.handle_event("claim", {"email": "a<b@c.co", "ok": True, "status": "code", "pay_url": "https://x/pay"})
+    assert not opened and "pro_code:" in page[0] and "a&lt;b@c.co" in page[0]
+    b.handle_event("claim", {"email": "a@b.co", "ok": False, "status": "wrong_code", "tries_left": 3})
+    assert "3" in said[-1] and not opened
+    b.handle_event("claim", {"email": "a@b.co", "ok": True, "status": "pending", "pay_url": "https://x/pay"})
+    assert opened == ["https://x/pay"]
