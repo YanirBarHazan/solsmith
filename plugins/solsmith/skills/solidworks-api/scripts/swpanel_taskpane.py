@@ -149,6 +149,13 @@ TXT = {                      # every line the tab itself shows; panel.html holds
         "pro_go": "המשך לתשלום",
         "pro_bad_mail": "המייל לא נראה תקין, נסה שוב.",
         "pro_too_many": "יותר מדי ניסיונות - נסה שוב בעוד שעה.",
+        "pro_code_q": "שלחנו קוד בן 6 ספרות ל-{m}. רושמים אותו כאן, ואז עוברים לתשלום. לא הגיע? כדאי לבדוק בספאם.",
+        "pro_code_ph": "הקוד מהמייל",
+        "pro_code_go": "אישור",
+        "pro_code_again": "שלח קוד חדש",
+        "pro_code_bad": "הקוד לא נכון. נשארו {n} ניסיונות.",
+        "pro_code_old": "הקוד כבר לא תקף. לוחצים \"שלח קוד חדש\".",
+        "pro_code_mail": "לא הצלחנו לשלוח את הקוד למייל. נסה שוב בעוד כמה דקות.",
         "pro_fail": "לא הצלחתי להתחבר לשרת: {e}",
         "pro_wait": "ממתין לתשלום של {m} · Pro ייפתח כאן אוטומטית",
         "pro_done": "Pro פעיל במחשב הזה ✓ (עד {d}). כדי להשתמש ביכולות ה-Pro, התקן את הגרסה הרגילה של SolSmith (הרישיון עובר איתך): https://github.com/YanirBarHazan/solsmith#quick-start-5-minutes-no-code",
@@ -284,6 +291,13 @@ TXT = {                      # every line the tab itself shows; panel.html holds
         "pro_go": "Continue to payment",
         "pro_bad_mail": "That email does not look right - try again.",
         "pro_too_many": "Too many tries - try again in an hour.",
+        "pro_code_q": "We mailed a 6-digit code to {m}. Enter it here, then go on to the payment. Not there? Check spam.",
+        "pro_code_ph": "Code from the mail",
+        "pro_code_go": "Confirm",
+        "pro_code_again": "Send a new code",
+        "pro_code_bad": "That code is not right. {n} tries left.",
+        "pro_code_old": "That code no longer works. Press \"Send a new code\".",
+        "pro_code_mail": "The code could not be mailed. Try again in a few minutes.",
         "pro_fail": "Could not reach the server: {e}",
         "pro_wait": "Waiting for the payment of {m} · Pro turns on here by itself",
         "pro_done": "Pro is active on this PC ✓ (until {d}). To use the Pro features, install the regular SolSmith version (your licence carries over): https://github.com/YanirBarHazan/solsmith#quick-start-5-minutes-no-code",
@@ -660,6 +674,14 @@ def claim_start(q, email):
     try:
         import pro_license
         q.put(("claim", {"email": email, **pro_license.claim_start(email)}))
+    except Exception as e:
+        q.put(("claim", {"email": email, "ok": False, "status": "error", "error": repr(e)[:120]}))
+
+
+def claim_verify(q, email, code):
+    try:
+        import pro_license
+        q.put(("claim", {"email": email, **pro_license.claim_verify(code)}))
     except Exception as e:
         q.put(("claim", {"email": email, "ok": False, "status": "error", "error": repr(e)[:120]}))
 
@@ -1397,6 +1419,23 @@ class Bridge:
         except Exception:
             pass
 
+    def pro_code_card(self, email):
+        """The code box: the server mailed a code to the address the customer pays with."""
+        n = getattr(self, "_mail_n", 0) + 1
+        self._mail_n = n
+        self.code_email = email
+        fid = f"pro_code{n}"
+        self.add(f'<div class="pro"><div class="pro-t">{esc(self.t("pro_code_q", m=email))}</div>'
+                 f'<input id="{fid}" class="pro-in" type="text" dir="ltr" placeholder="{esc(self.t("pro_code_ph"))}" '
+                 f'onkeydown="if((event||window.event).keyCode==13){{act(\'pro_code:\'+this.value);return false;}}">'
+                 f'<div class="card"><button class="buy" onclick="act(\'pro_code:\'+document.getElementById(\'{fid}\').value)">'
+                 f'{esc(self.t("pro_code_go"))}</button>'
+                 f'<button class="ghost" onclick="act(\'pro_code_again\')">{esc(self.t("pro_code_again"))}</button></div></div>')
+        try:
+            self.el(fid).focus()
+        except Exception:
+            pass
+
     def pick_folder(self):
         import tkinter as tk
         from tkinter import filedialog
@@ -1548,6 +1587,12 @@ class Bridge:
                 self.sys(self.t("pro_bad_mail"))
             else:
                 threading.Thread(target=claim_start, args=(self.q, email), daemon=True).start()
+        elif flag.startswith("pro_code:"):
+            threading.Thread(target=claim_verify, args=(self.q, getattr(self, "code_email", ""), flag[9:].strip()),
+                             daemon=True).start()
+        elif flag == "pro_code_again":
+            if getattr(self, "code_email", None):
+                threading.Thread(target=claim_start, args=(self.q, self.code_email), daemon=True).start()
         elif flag == "pro_plans":
             try:
                 import pro_license
@@ -1772,6 +1817,8 @@ class Bridge:
             st = p.get("status")
             if st == "done":
                 self.pro_activated(p)
+            elif st == "code":                             # nothing is paid before the email is proven
+                self.pro_code_card(p["email"])
             elif p.get("ok"):
                 self.sys(self.t("pro_wait", m=p["email"]))
                 log(f"claim started for {p['email'][:2]}..., status {st}")
@@ -1783,8 +1830,9 @@ class Bridge:
                     self.claim_thread = threading.Thread(target=claim_wait, args=(self.q,), daemon=True)
                     self.claim_thread.start()
             else:
-                self.sys(self.t({"invalid_email": "pro_bad_mail", "too_many": "pro_too_many"}.get(st, "pro_fail"),
-                                e=p.get("error") or st))
+                self.sys(self.t({"invalid_email": "pro_bad_mail", "too_many": "pro_too_many", "wrong_code": "pro_code_bad",
+                                 "code_expired": "pro_code_old", "mail_failed": "pro_code_mail"}.get(st, "pro_fail"),
+                                e=p.get("error") or st, n=p.get("tries_left")))
         elif kind == "claim_end":
             if p.get("status") == "done":
                 self.pro_activated(p)
@@ -1974,6 +2022,12 @@ class Bridge:
         threading.Thread(target=check_pro, args=(self.q,), daemon=True).start()
         threading.Thread(target=self.warm_worker, daemon=True).start()   # warm before the first message
         threading.Thread(target=self.watch_worker, daemon=True).start()  # a stuck or gone worker is restarted
+        try:
+            import pro_license
+            if pro_license.code_waiting():                 # the tab was closed between the mail and the code
+                self.pro_code_card(pro_license.code_waiting())
+        except Exception as e:
+            log(f"code card failed: {e!r}"[:200])
         if self.claim_email():
             self.claim_thread = threading.Thread(target=claim_wait, args=(self.q,), daemon=True)
             self.claim_thread.start()

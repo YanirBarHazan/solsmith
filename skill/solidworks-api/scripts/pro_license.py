@@ -185,17 +185,49 @@ def definite_no(r: dict) -> bool:
     return r.get("error") in NO_PRO
 
 
+CODE_MINUTES = 30              # how long the code from the mail works
+
+
 def claim_start(email: str, timeout: float = 10) -> dict:
-    """Ask Pro for THIS PC with the email the customer pays with. -> {'ok', 'status', 'pay_url'} (no secret)."""
+    """Ask Pro for THIS PC with the email the customer pays with. -> {'ok', 'status', 'pay_url'} (no secret).
+    'code': the server mailed a code to that address, claim_verify() goes on with it."""
     cfg = load()
     status, r = _post("/v1/claim/start", {"email": email, "device_id": device_id(cfg), "device_name": device_name()},
                       timeout=timeout)
-    if r.get("ok"):
+    if r.get("ok") and r.get("status") == "code":      # an older claim here may be waiting for its payment: it stays
+        cfg.update(claim_new=r["claim"], claim_new_email=email.strip().lower(), claim_new_at=int(time.time()))
+        save(cfg)
+    elif r.get("ok"):
         cfg.update(claim=r["claim"], claim_email=email.strip().lower(), claim_at=int(time.time()))
         save(cfg)
         if r.get("status") == "ready":                 # paid before asking: pick it up now
             return {**claim_poll(timeout=timeout), "pay_url": r.get("pay_url")}
     return {"ok": bool(r.get("ok")), "status": r.get("status") or r.get("error"), "pay_url": r.get("pay_url")}
+
+
+def code_waiting(cfg: dict | None = None) -> str | None:
+    """The email whose mailed code this PC still has to enter, or None."""
+    cfg = cfg if cfg is not None else load()
+    if not cfg.get("claim_new") or time.time() - (cfg.get("claim_new_at") or 0) > CODE_MINUTES * 60:
+        return None
+    return cfg.get("claim_new_email")
+
+
+def claim_verify(code: str, timeout: float = 10) -> dict:
+    """The code from the mail. -> {'ok', 'status': 'done' (was paid) | 'pending' (now pay: 'pay_url') | 'wrong_code'
+    ('tries_left') | 'code_expired' | ...}."""
+    cfg = load()
+    if not cfg.get("claim_new"):
+        return {"ok": False, "status": "code_expired"}
+    status, r = _post("/v1/claim/verify", {"claim": cfg["claim_new"], "device_id": device_id(cfg), "code": code}, timeout=timeout)
+    st = "code_expired" if r.get("error") == "unknown_claim" else r.get("status") or r.get("error")
+    if not r.get("ok"):
+        return {"ok": False, "status": st, "tries_left": r.get("tries_left")}
+    cfg.update(claim=cfg.pop("claim_new"), claim_email=cfg.pop("claim_new_email", None), claim_at=cfg.pop("claim_new_at", None))
+    save(cfg)
+    if st == "ready":
+        return {**claim_poll(timeout=timeout), "pay_url": r.get("pay_url")}
+    return {"ok": True, "status": st, "pay_url": r.get("pay_url")}
 
 
 def claim_poll(timeout: float = 10) -> dict:
@@ -232,11 +264,20 @@ def claim_poll(timeout: float = 10) -> dict:
 
 def buy(email: str, wait_min: int = 30) -> int:
     r = claim_start(email)
+    while r.get("status") in ("code", "wrong_code"):
+        print("That code is not right." if r["status"] == "wrong_code" else f"A code was mailed to {email.strip().lower()}.")
+        try:
+            r = claim_verify(input("Code: "))
+        except EOFError:
+            print("Run this in a window where you can type the code.")
+            return 1
     if r.get("status") == "done":
         print("Pro is active on this PC.")
         return 0
     if not r.get("ok"):
-        print({"invalid_email": "That email does not look right.", "too_many": "Too many tries - wait an hour."}
+        print({"invalid_email": "That email does not look right.", "too_many": "Too many tries - wait an hour.",
+               "code_expired": "That code no longer works - start again.",
+               "mail_failed": "The code could not be mailed - try again later."}
               .get(r.get("status"), f"Could not start: {r.get('status')}"))
         return 1
     print(f"Pay with {email.strip().lower()} here: {r['pay_url']}")
