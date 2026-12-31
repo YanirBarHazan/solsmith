@@ -200,6 +200,19 @@ class Auto:
             object.__setattr__(self, "_dyn", win32com.client.dynamic.Dispatch(self._ole))
         return self._dyn
 
+    def _which_doc(self):
+        """'; this is the part X.SLDPRT ...' when a document method is missing: the 2026-12-10 log twice called
+        GetComponents on `doc` while the request was bound to a part, and needed a second failure to see it."""
+        if "IModelDoc2" not in self._names:
+            return ""
+        try:
+            w = self._wrapper("IModelDoc2")
+            kind = {1: "part", 2: "assembly", 3: "drawing"}.get(w.GetType(), "document")
+            return (f"; this is the {kind} {w.GetTitle()} - an assembly / part method needs that document: "
+                    "`run --doc PATH` (or open it) instead of the request's document")
+        except Exception:
+            return ""
+
     def __getattr__(self, name):
         if name.startswith("__"):
             raise AttributeError(name)
@@ -224,7 +237,7 @@ class Auto:
                                      f"work on the right document (assembly / part / drawing), e.g. --doc PATH")
             close = difflib.get_close_matches(name, known, n=3)
             raise AttributeError(f"{'/'.join(self._names)} has no {name!r}" +
-                                 (f" (did you mean {', '.join(close)}?)" if close else ""))
+                                 (f" (did you mean {', '.join(close)}?)" if close else "") + self._which_doc())
         v = getattr(self._dynamic(), name)          # not typed: late binding, with the same safety nets
         return _Method(v, name, self._mod) if callable(v) and not _is_com(v) else wrap(v, self._mod, RETURNS.get(name))
 

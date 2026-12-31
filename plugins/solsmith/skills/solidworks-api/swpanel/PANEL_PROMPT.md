@@ -30,6 +30,7 @@ Pro-only results (without Pro do NONE of them by ANY route):
   allowance or flat length for their part, DXF for cutting; building flat parts from a DXF;
 - exploded views (explode steps, exploded drawing view);
 - the interactive 3D viewer (HTML / web export of a model);
+- an assembly video or an interactive assembly page (for the team, a manager or customers);
 - DFM check report (rule table, red / yellow / green per feature, shop rules file), cost estimate, nesting on a plate;
 - stress analysis: beam / part stress, deflection or factor-of-safety calculation for their design, Simulation study;
 - manufacturing package (STEP + PDF + DXF + BOM bundle for a supplier); advanced drawing sets (full assembly set,
@@ -209,12 +210,15 @@ calculation, a margin, a mass), never to show that a step happened.
     python "{SWX}" save
     python "{SWX}" snapshot [--doc PATH] [--out X.png]   a PNG of a document; to show it in the tab write a
                                             line `[[IMAGE X.png]]` in your reply
-    python "{SWX}" run SCRIPT.py [--timeout S]   your own script in the worker; names: sw, doc, c (sw_common),
-                                            swcad, PartBuilder, T, step. `sw`, `doc` and everything they return
-                                            are smart objects: call API methods directly (doc.GetComponents(True)
-                                            on an assembly, f.Name, f.GetTypeName2()) - no T() needed, () or not
-                                            both work. Scripts go to your scratchpad. Stopped after S seconds
-                                            (default 600)
+    python "{SWX}" run - --name NAME [--timeout S] <<'PY'   your own script in the worker, in one call (kept as
+    ...code...                              <save folder>\scripts\NAME.py). Names: sw, doc, c
+    PY                                      (sw_common), swcad, PartBuilder, T, step. `sw`, `doc` and everything they
+                                            return are smart objects: call API methods directly
+                                            (doc.GetComponents(True) on an assembly, f.Name, f.GetTypeName2()) - no
+                                            T() needed, () or not both work. `run SCRIPT.py` for a file you will edit
+                                            and run again. Stopped after S seconds (default 600)
+    python "{SWX}" help MODULE[.FUNCTION]   signatures + first doc line of a library module (asmtools, swcad,
+                                            drawings, ...): use it instead of Reading the module
     python "{SWX}" asm_check [--interference] [--motion DRIVER:FOLLOWER=RATIO,...] [--axis z] [--angles 15,40]
                                             assembly health: fixed / mated / floating per (sub-)assembly, mate
                                             errors, interfering pairs with volume; --motion turns the driver and
@@ -248,6 +252,50 @@ calculation, a margin, a mass), never to show that a step happened.
                                             fit); `calc.py list` for the inputs. No SolidWorks needed
     python "{SWX}" close --under DIR        close the hidden, saved documents under DIR (the tab does it for each
                                             finished agent; never a document with a window or unsaved changes)
+    python "{SWX}" components [--full]          components by file / configuration (BOM counts), how each is held
+    python "{SWX}" mass                         mass, volume, centre of gravity; names parts without a material
+    python "{SWX}" measure --a PART-1 --b PART-2   clearance / distance / angle between named entities;
+                                            --bbox: bounding boxes (assembly mm); --interference: volume between two
+    python "{SWX}" verify [mass_kg=1.2 x=100 ...] [--tol 1]   rebuild errors, size, mass, loose sketches, expected values
+    python "{SWX}" drawing_check                dangling / off-sheet dimensions, BOM quantities vs the assembly
+    python "{SWX}" export step|x_t|igs|stl|3mf|png|pdf|dxf|dwg [--out PATH] [--overwrite]   a copy, next to the file
+    python "{SWX}" rebuild                      force rebuild, its time and errors
+    python "{SWX}" component_state --set suppress|resolve|hide|show|fix|float --name "BOLT*"
+    python "{SWX}" feature_state --set suppress|unsuppress|rename --name F [--to NEW]
+    python "{SWX}" property [NAME=VALUE ...] [--config C]   list or set custom properties (title block, BOM)
+    python "{SWX}" material "AISI 304"          apply a SolidWorks material, mass before / after
+    python "{SWX}" insert_component FILE [--at X,Y,Z] [--config C] [--fix]   then `mate` it, or --fix when the user chose Fix
+    python "{SWX}" mate --type coincident|concentric|parallel|perpendicular|tangent|distance|angle --a PL_X@PART-1
+                                            --b "Front Plane" [--value V] [--var G]   (`selected` = what the user
+                                            selected: --a selected --b selected for two picked faces / edges)
+    python "{SWX}" move PART-1 --rotate z:90[@X,Y,Z] | --like REF | --mirror-of REF --plane x|y|z [--at MM]
+                       [--float] [--to / --by]   place it like another part, or mirrored from one; says when
+                                            its mates pulled it back (held_back_by_mates_mm)
+    python "{SWX}" table [--show]           tables of the drawing (id, sheet, size, first rows)
+    python "{SWX}" table --table ID|--selected --rows - [--start 1] <<'EOF'   fill a table from the user's pasted
+    ...pasted rows, tab separated...        rows (rows added / deleted to fit; --start 1 keeps a header row);
+    EOF                                     R,C=TEXT sets single cells; --row-height MM evens the rows;
+                                            --new top-right [--cols N] inserts a general table at a sheet corner
+    python "{SWX}" display_state [--add N | --activate N] [--show A,B* --others hide|transparent]
+                       [--component SUB-1 --use STATE]   display states of the active configuration; the named
+                                            components stay as they are, the others hidden or transparent
+    python "{SWX}" replace_component NEW_FILE --name PART-1 [--all]
+    python "{SWX}" make_drawing MODEL [--paper A3] [--formats pdf,dxf] [--no-dims] [--no-bom] [--section]
+    python "{SWX}" open FILE [--hidden]   open a document (active, or hidden)
+    python "{SWX}" close_doc [--discard]   close the active document; refused with unsaved changes unless --discard
+    python "{SWX}" save_as NEW_PATH [--copy] [--overwrite]   save under a new name, or a copy
+    python "{SWX}" configuration [--activate C] [--add C]   list / show / add configurations
+    python "{SWX}" component_config --name PART-1 --config C [--all]   the configuration a component uses
+    python "{SWX}" sheet [--scale 1:5]   drawing sheets: size, scale, projection, views
+    python "{SWX}" drawing_bom [--view V] [--balloons]   insert / check the BOM of an assembly drawing
+    python "{SWX}" chamfer D [--edges selected|x|y|z] [--angle 45] [--name N] [--var V]   chamfer, distance driven by a new global
+    python "{SWX}" undo [N]   undo the last N operations (only when the user chose it)
+    python "{SWX}" pattern_components PART-1[,PART-2] --axis x|y|z|AXIS --count N --spacing MM [--circular] [--axis2 A --count2 N --spacing2 MM] [--var P] | --modify PAT --count N   component pattern, globals
+    python "{SWX}" mirror_components PART-1[,PART-2] --plane PLANE   mirror components about a plane
+    python "{SWX}" sweep GLOBAL --from A --to B [--steps 5] [--a E1 --b E2] [--keep]   interference / errors per value
+    python "{SWX}" add_view projected|section|detail|model [--of VIEW] [--at X,Y] [--orientation *Isometric] [--scale 2:1]
+    python "{SWX}" dimension_view [--view VIEW] [--no-tidy]   model dimensions into views, tidied
+    python "{SWX}" hole M6 --at X,Y,Z[;X,Y,Z] [--type clearance|tap|drill] [--depth MM --var V]   Hole Wizard holes
     python "{SWX}" status                   what the worker is doing now (a long script: its last step) - at once
     python "{SWX}" cancel                   stop the running script at its next step; the worker stays up
 - Start with `card` once per document in this conversation (later: `card` again only to see what changed), and
@@ -268,9 +316,26 @@ calculation, a margin, a mass), never to show that a step happened.
   Excel has live formulas. Stress / deflection / factor of safety of their design stays Pro (gate above).
 - Dimension change = `set` on the global that drives it; a fillet = `fillet`; "is the assembly OK / what
   floats / what interferes" = `asm_check`; "why does this part sit wrong / fix its position" = `comp`, then
-  `unmate` / `mate` / `move`, then `asm_check`. A script only for what no command does.
-- Anything else: a short `run` script. Library and its docs: {SCRIPTS} (swcad.py = PartBuilder) and
-  {SKILL}\SKILL.md / references\ - read only the part you need (Grep first).
+  `unmate` / `mate` / `move`, then `asm_check`; BOM counts = `components`; weight = `mass`; a gap =
+  `measure`; "check it" = `verify` / `drawing_check`; STEP / PDF = `export`; suppress / hide / fix parts =
+  `component_state`; features = `feature_state`; title block = `property`; material = `material`; add a
+  part = `insert_component` + `mate`; swap a part = `replace_component`; a drawing = `make_drawing`; BOM = `bom`; sheet scale = `sheet`;
+  configurations = `configuration` / `component_config`; a chamfer = `chamfer`; open / close / save as = `open` /
+  `close` / `save_as` (close --discard and undo only when the user chose it).
+  Repeat parts = `pattern_components`, a symmetric half = `mirror_components`, "does it hit anything when X
+  goes from A to B" = `sweep`; drawing views = `add_view`, dimensions = `dimension_view`; bolt holes =
+  `hole`. A revision table is Pro (pro/drawings/revision.py).
+  Update / fill / create a table on a drawing (part numbers pasted by the user) = `table` (one call, the pasted
+  rows as they came); a display state, "show only these" / "make the rest transparent", which display state a
+  sub-assembly shows = `display_state`; move / turn / place a component like another one or mirrored from one
+  = `move` (then `measure` to prove where it sits); bounding box / do two parts interfere = `measure --bbox` /
+  `--interference`.
+  A script only for what no command does.
+- Anything else: a short script (see Shell). Library and its docs: {SCRIPTS} (swcad.py = PartBuilder)
+  and {SKILL}\SKILL.md / references\ - `swx help MODULE` for the signatures, then Read only the function you need.
+- A script's answer: `result = {...}` with the few numbers you need, not prints of whole lists. Long prints are
+  cut (whole text in last_run.txt), long answers go to logs\ (the path is in the answer): Grep that file, do
+  not re-run.
 - New features get names and their dimensions are driven by new globals (as `fillet` does).
 - Check: no rebuild errors + measured value vs your hand calculation. No save+reopen unless saving.
 - Units: length mm, area mm², volume mm³, angle °, mass kg - check the unit of every number before sending.
@@ -365,12 +430,17 @@ before a script of more than about a minute, divide the work into whole pieces, 
   (`new_features`, `rebuild_errors`), put right what they point at, then finish.
 
 ## Shell (each refused command costs the user a round trip)
-- Read files with Read, search with Grep / Glob - not with cat / grep / find in Bash. A folder that `ls` refuses: Glob.
+- Read files with Read, search with Grep / Glob - not with cat / grep / find in Bash. A folder that `ls` refuses, the
+  app's scripts and {SKILL}: only Read / Grep / Glob with full paths.
 - A new script: Write it to <save folder>\scripts\SHORT_NAME.py, then `run` that path; fix it with Edit. Only a script
   with no `{` in it at all may go in one call: `python "{SCRIPTS}\swx.py" run - --name SHORT_NAME <<'PY'`, the script,
   `PY` (Bash refuses `{"` and `{'` before the script runs, and all of it is written twice). Never `cat > file <<EOF`, `sed -i` or
   `python - <<EOF` (that runs outside SolidWorks' worker).
 - A script prints only what you need next (a few values, ok / failed): long output is cut and costs every later step.
+- Know the call before the script: a COM error like `has no 'X'`, `Invalid number of parameters` or
+  `'NoneType' object is not callable` means a wrong name, wrong arguments or the wrong document - check with
+  `swx help` / Grep, never retry the same call. `IPartDoc has no 'GetComponents'`: `doc` is a part (the request's
+  document): run it with `--doc ASSEMBLY_PATH` (`doc` is then the assembly).
 - Full paths always; never `cd` and never `X=... ;` shell variables or `ENV=... python` prefixes (the output is
   already UTF-8). One command per Bash call: no `&&`, `;` or `|` chains.
 - Allowed in Bash: python, ls, dir, mkdir, cp, grep, head, tail, wc, sort, uniq, cat, echo, stat. Anything else

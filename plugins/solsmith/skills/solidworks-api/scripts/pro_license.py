@@ -117,7 +117,7 @@ def load() -> dict:
         cfg = json.loads(_config_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         cfg = {}
-    if cfg.get("key_dpapi"):
+    if cfg.get("key_dpapi"):          # written by the security hardening (PR #15): Pro stayed off here without this
         key = unprotect_key(cfg)
         cfg.pop("key_dpapi", None)
         if key:

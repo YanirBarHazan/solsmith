@@ -13,7 +13,7 @@ PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
 with open(PATH, encoding="utf-8") as _f:
     CONTRACT = json.load(_f)
 COMMANDS = CONTRACT["commands"]
-_ASSIGN = re.compile(r"^[A-Za-z_][\w.]*=.+$")
+_ASSIGN = re.compile(r"^[^=\s-][^=]*=.+$")      # NAME=VALUE; a property name may hold spaces
 
 
 class ContractError(ValueError):
@@ -27,6 +27,12 @@ def check(cmd, args):
     flags = {s["name"] for s in specs if s["kind"] == "flag"}
     options = {s["name"]: s for s in specs if s["kind"] == "option"}
     positional = [s for s in specs if s["kind"] not in ("flag", "option")]
+    named = COMMANDS[cmd].get("named_form")          # mate / measure: by position, or by --a NAME --b NAME
+    if named and any(a in named["any"] for a in args or []):
+        positional = []
+        for n in named["needs"]:
+            if n not in args:
+                raise ContractError(f"{cmd}: needs {n}")
     rest, i = [], 0
     args = list(args or [])
     while i < len(args):
@@ -66,6 +72,8 @@ def check(cmd, args):
                     raise ContractError(f"{cmd}: missing {s['name']}")
                 continue
             v = rest.pop(0)
+            if s.get("choices") and v not in s["choices"]:
+                raise ContractError(f"{cmd}: {s['name']} must be one of {s['choices']}, not {v!r}")
             if s["kind"] == "number":
                 try:
                     float(v)
@@ -73,3 +81,6 @@ def check(cmd, args):
                     raise ContractError(f"{cmd}: {s['name']} must be a number, not {v!r}") from None
     if rest:
         raise ContractError(f"{cmd}: unexpected arguments {rest}")
+    for name, spec in options.items():
+        if spec.get("required") and name not in args:
+            raise ContractError(f"{cmd}: needs {name}")

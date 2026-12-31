@@ -12,6 +12,7 @@
 | **DXF → flat parts**: build sheet-metal parts from a DXF | | ✅ | ✅ |
 | **Exploded views**: explode steps with no overlap, exploded drawing view with BOM and balloons | | ✅ | ✅ |
 | **Interactive 3D viewer**: one HTML file for customers and the floor (rotate, explode, section, parts list, measure, notes), works offline, also on a phone | | ✅ | ✅ |
+| **Assembly video or interactive page**, made for your team (build steps), a manager (overview) or customers (the product, with no part names, materials or masses) | | ✅ | ✅ |
 | **Ready for manufacturing**: DFM check (bend / hole / radius / thickness rules, your shop's rules), cost estimate, nesting on a plate | | ✅ | ✅ |
 | **Stress analysis**: hand calculation of beams (stress, deflection, factor of safety); full static study with your SolidWorks Simulation licence | | ✅ | ✅ |
 | **Manufacturing package**: STEP + PDF + DXF + BOM (Excel) ready for the supplier | | ✅ | ✅ |
