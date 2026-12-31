@@ -316,3 +316,57 @@ def test_a_model_is_changed_by_one_message_at_a_time(tmp_path, monkeypatch):
     (tmp_path / "requests.json").write_text(json.dumps({"r1": {"doc": d1, "title": "one"}}))
     assert swx.refused_by("set", args, env["r1"]) is None                       # left by a message that is gone
 
+
+class Doc:
+    """An open document as the tab's late binding shows it; `after` is the rest of SolidWorks' list."""
+    def __init__(self, path, dirty=False, after=None):
+        self.path, self.dirty, self.after = path, dirty, after
+        self.Visible = True
+
+    def GetTitle(self): return os.path.basename(self.path)
+    def GetPathName(self): return self.path
+    def GetSaveFlag(self): return self.dirty
+    def GetNext(self): return self.after
+
+
+def test_the_answer_says_what_is_saved_and_what_is_not(tab):
+    b = tab
+    pa, pb = b.on("a.SLDDRW"), b.on("b.SLDPRT")
+    for p in (pa, pb):
+        os.utime(p, (1, 1))
+    two = Doc(pb)
+    one = Doc(pa, after=two)
+    b.sw.GetFirstDocument = lambda: one
+    b.send("look wait=0.2")
+    b.until(lambda: not b.runs)
+    assert not any("aved" in h for h in b.shown if 'class="sys"' in h)          # nothing changed: no line
+    b.send("change wait=0.3")
+    two.dirty = True
+    os.utime(pa)
+    b.until(lambda: not b.runs)
+    lines = [h for h in b.shown if 'class="sys"' in h]
+    assert any("Saved: " in h and "a" in h for h in lines) and any("Not saved yet: " in h for h in lines)
+    assert b.lost_work() == {"not_saved_then": [pb]}
+    os.utime(pb, (time.time() + 9, time.time() + 9))                            # saved by the user afterwards
+    assert b.lost_work() is None
+
+
+def test_after_a_crash_the_next_message_knows_what_was_cut(tab):
+    b = tab
+    p = b.on("a.SLDDRW")
+    b.send("draw the sheet wait=30")
+    b.lost = b.lost_work()                                                      # what a new tab does as it starts
+    assert b.lost["requests_cut"] == [{"doc": p, "request": "draw the sheet wait=30"}]
+    b.on("c.SLDDRW")
+    b.send("go on")
+    assert "solidworks_was_restarted" in b.prompts[-1] and "draw the sheet" in b.prompts[-1]
+    b.handle_flag("stop")
+    assert b.lost_work() is None
+
+
+def test_read_rules_open_the_project_and_nothing_wide():
+    home = os.path.expanduser("~")
+    r = tp.read_rules([r"C:\_PDM_\Job 1\Work\Drawings", r"C:\_PDM_\Job 1\Work\Models", r"C:\Parts",
+                       os.path.join(home, "Desktop", "x"), os.path.join(home, "Desktop"), r"\\srv\share\a\b",
+                       r"C:\Jobs\AAA (1)\Work"])
+    assert r == ["Read(//c/_PDM_/Job 1/Work/**)"]

@@ -4,6 +4,7 @@ import sys
 import types
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "skill", "solidworks-api", "scripts"))
+import pytest  # noqa: E402
 import swauto  # noqa: E402
 
 
@@ -192,3 +193,11 @@ def test_wrong_argument_count_names_the_signature():
         assert "AddMate(" in scriptcheck.explain(e).get("signature", "")
     else:
         raise AssertionError("no error")
+
+
+def test_parentheses_after_a_late_bound_object_are_harmless():
+    """2026-12: `a.GetSpecificAnnotation()` on an untyped annotation: "'Auto' object is not callable", 15 runs."""
+    x = swauto.Auto(Ole("INothingKnown"), None, types.SimpleNamespace())
+    assert x() is x
+    with pytest.raises(TypeError, match="not a method"):
+        x(1)

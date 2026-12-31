@@ -491,7 +491,7 @@ class Worker:
             out["assemblies"].append(row)
         if not full and len(out["assemblies"]) > 15:       # the failing ones first
             out["assemblies_not_shown"] = len(out["assemblies"]) - 15
-            bad = [a for a in out["assemblies"] if not a.get("ok", True)]
+            bad = sorted((a for a in out["assemblies"] if not a.get("ok", True)), key=lambda a: -a["floating"])
             out["assemblies"] = (bad + [a for a in out["assemblies"] if a.get("ok", True)])[:15]
         out["mate_errors"] = [{"mate": n, "error": c, "warning": w} for n, c, w in asmtools.mate_errors(doc)]
         if "--interference" in rest:

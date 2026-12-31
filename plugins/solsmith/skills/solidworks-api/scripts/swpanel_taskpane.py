@@ -196,6 +196,8 @@ TXT = {                      # every line the tab itself shows; panel.html holds
         "note_got": "התקבל",
         "note_lost": "הבקשה נעצרה לפני ש-Claude קרא את זה",
         "wait_join": "צרף לעבודה שרצה",
+        "saved": "נשמר: {x}",
+        "not_saved": "עוד לא נשמר: {x}",
         "live_doc": "עובד על: {t}",
         "live_doc_note": "אפשר לעבור לקובץ אחר. הבקשה הזו נשארת על {t}.",
         "live_sw": "בסוליד עכשיו: {x}",
@@ -352,6 +354,8 @@ TXT = {                      # every line the tab itself shows; panel.html holds
         "note_got": "Received",
         "note_lost": "The request was stopped before Claude read this",
         "wait_join": "Add to the running work",
+        "saved": "Saved: {x}",
+        "not_saved": "Not saved yet: {x}",
         "live_doc": "Working on: {t}",
         "live_doc_note": "You can switch to another file. This request stays on {t}.",
         "live_sw": "In SolidWorks now: {x}",
@@ -505,6 +509,22 @@ def claude_env(job=None, owner=None):
     return env
 
 
+def read_rules(folders):
+    """Permission rules that let ls / cat / grep read the project around a document: the folder above the document's
+    (a drawing's models are usually beside its folder). Reading only: --add-dir would let Claude edit there too."""
+    out, home = [], os.path.normcase(os.path.expanduser("~"))
+    for d in folders:
+        up = os.path.dirname(os.path.abspath(d))
+        drive, rest = os.path.splitdrive(up)
+        if len(drive) != 2 or not rest.strip("\\/") or home.startswith(os.path.normcase(up)) or \
+                os.path.dirname(os.path.normcase(up)) == home or re.search(r"[()*?\[\]{}]", up):
+            continue                    # a whole drive, the user's folder, Desktop / Documents, or a name rules misread
+        r = f"Read(//{drive[0].lower()}{rest.replace(chr(92), '/')}/**)"
+        if r not in out:
+            out.append(r)
+    return out
+
+
 class ClaudeSession:
     """ONE long-lived headless Claude Code process (stream-json in and out): no start-up per message.
     Restarted with --resume when it died, was stopped, or the allowed folders changed. MCP servers are not
@@ -526,7 +546,7 @@ class ClaudeSession:
                "--replay-user-messages",      # each message comes back when Claude reads it (`unread`)
                "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
                "--append-system-prompt-file", os.path.join(AGENT, "PANEL_PROMPT.md"),
-               "--permission-mode", "acceptEdits", "--allowedTools", *ALLOWED_TOOLS,
+               "--permission-mode", "acceptEdits", "--allowedTools", *ALLOWED_TOOLS, *read_rules(dirs[1:]),
                # PowerShell tool start-up cost ~7 s per call here (profile); Bash runs swx.py in 0.7 s
                "--disallowedTools", "PowerShell",
                # only the built-in tools the tab needs: fixed context 39.5k -> 9.6k tokens per round
@@ -755,6 +775,7 @@ class Request:
     def __init__(self, rid=None):
         self.id, self.text, self.sel, self.attach, self.reply_to = rid, "", None, [], None
         self.dead, self.saved, self.t0, self.behind, self.live_html = False, None, time.time(), None, None
+        self.flags = None               # the open documents when it started (`doc_flags`)
         self.notes = {}                 # uuid -> (number in the page, text, files) of a message sent while it works
         for k, v in self.FIELDS.items():
             setattr(self, k, [] if k == "steps" else v)
@@ -891,6 +912,70 @@ class Bridge:
                     log(f"requests.json: {e!r}"[:200])
                 time.sleep(0.02)
 
+    # ---- what is saved
+    def doc_flags(self):
+        """{path or title: (title, has unsaved changes, visible)} of the open documents; None when not known now."""
+        out, t = {}, time.time()
+        try:
+            d = _get(self.sw, "GetFirstDocument")
+            while d is not None:
+                if time.time() - t > 2:         # half a list would call old changes new
+                    log("doc_flags: too many documents")
+                    return None
+                title = _get(d, "GetTitle")
+                out[_get(d, "GetPathName") or title] = (title, bool(_get(d, "GetSaveFlag")), bool(_get(d, "Visible")))
+                d = _get(d, "GetNext")
+        except Exception as e:
+            log(f"doc_flags: {e!r}"[:200])
+            return None
+        return out
+
+    def saved_line(self, req):
+        """Under an answer that changed or saved something: which files were saved and which still are not. Asked for
+        again and again ("is everything saved?", 2026-12); read from SolidWorks and the disk, not from Claude."""
+        was, now = req.flags, self.doc_flags()
+        if was is None or now is None:
+            return
+        busy = {parallel.norm((r.job or {}).get("doc")) for r in self.running() if r is not req}
+        new = [p for p, (_t, dirty, _v) in now.items() if dirty and not (was.get(p) or (0, False))[1]]
+        done = []
+        for p in now:
+            try:
+                if os.path.getmtime(p) >= req.t0 and not now[p][1]:
+                    done.append(p)
+            except OSError:
+                pass
+        if new or done:
+            left = [p for p, (_t, dirty, vis) in now.items() if dirty and (vis or p in new) and parallel.norm(p) not in busy]
+            for key, ps in (("saved", done), ("not_saved", left)):
+                if ps:
+                    names = [shown_name(now[p][0]) for p in ps]
+                    self.sys(self.t(key, x=", ".join(names[:6]) + (f" +{len(names) - 6}" if len(names) > 6 else "")))
+        self.unsaved = [p for p, v in now.items() if v[1]]
+        self.write_work()
+
+    def write_work(self):
+        """What would be lost if SolidWorks went down now: read by the next tab (`lost_work`)."""
+        try:
+            write_json(os.path.join(PANEL, "open_work.json"), {
+                "t": time.time(), "unsaved": self.__dict__.get("unsaved") or [],
+                "running": [{"doc": (r.job or {}).get("doc") or r.title(), "request": r.text[:400]} for r in self.runs]})
+        except OSError as e:
+            log(f"open_work: {e!r}"[:200])
+
+    @staticmethod
+    def lost_work():
+        """After SolidWorks was closed or crashed: requests cut in the middle, and files whose changes were not saved
+        after the last answer. None when nothing was open."""
+        try:
+            with open(os.path.join(PANEL, "open_work.json"), encoding="utf-8") as f:
+                w = json.load(f)
+        except (OSError, ValueError):
+            return None
+        lost = [p for p in w.get("unsaved") or [] if not os.path.isfile(p) or os.path.getmtime(p) < w.get("t", 0)]
+        out = {k: v for k, v in (("requests_cut", w.get("running")), ("not_saved_then", lost[:12])) if v}
+        return out or None
+
     def ended(self, req):
         """A message is over (answered, stopped or failed): its card goes, its models are free, the next one starts."""
         if req in (self.__dict__.get("runs") or []):
@@ -899,11 +984,13 @@ class Bridge:
             threading.Thread(target=req.claude.kill, daemon=True).start()       # answered: its process has no more use
         if req.id:
             parallel.release(req.id, PANEL)
-            for f in (os.path.join(JOBS_DIR, f"{req.id}.json"), os.path.join(PANEL, "inbox", f"{req.id}.json"), os.path.join(PANEL, f"last_run_{req.id}.txt")):
+            for f in (os.path.join(JOBS_DIR, f"{req.id}.json"), os.path.join(PANEL, "inbox", f"{req.id}.json"),
+                      os.path.join(AGENT, f"last_run_{req.id}.txt")):
                 try:
                     os.remove(f)
                 except OSError:
                     pass
+            self.write_work()
             self.answered[req.id] = req
             for old in list(self.answered)[:-30]:
                 del self.answered[old]
@@ -1119,6 +1206,8 @@ class Bridge:
                "--strict-mcp-config", "--mcp-config", '{"mcpServers":{}}',
                "--append-system-prompt-file", os.path.join(AGENT, "AGENT_PROMPT.md"),
                "--permission-mode", "acceptEdits", "--allowedTools", *ALLOWED_TOOLS,
+               *[f"Read(//{d[0].lower()}{d[2:].replace(chr(92), '/')}/**)" for d in self.doc_dirs if d[1:2] == ":"
+                 and not re.search(r"[()*?\[\]{}]", d)], *read_rules(self.doc_dirs),
                "--disallowedTools", "PowerShell", "--tools", "Bash,Read,Write,Edit,Glob,Grep",
                "--effort", self.set.get("agent_effort") or self.set.get("effort", "medium"),
                "--model", agentsmod.pick_model(a.task, a.model, self.agent_model()), "--add-dir", self.set["save_dir"]]
@@ -1514,6 +1603,9 @@ class Bridge:
             ctx["other_messages_running_on"] = others
         if self.job and self.job.get("doc"):
             ctx["job_document"] = self.job["doc"]
+        lost, self.lost = self.__dict__.get("lost"), None
+        if lost:
+            ctx["solidworks_was_restarted"] = lost
         if self.pro_line:
             ctx["pro"] = self.pro_line
         st = self.carried(req) if self.fresh() else []
@@ -1548,10 +1640,12 @@ class Bridge:
             self.ended(req)
             self.cur = before if before.alive() else req
             return
+        req.flags = self.doc_flags()
         req.t0 = self.w_progress = time.time()
         self.np_asked, self.np_extra = False, 0.0
         self.runs.append(req)
         self.write_running()
+        self.write_work()
         if not (self.__dict__.get("poller") and self.poller.is_alive()):
             self.poller = threading.Thread(target=self.poll_worker, daemon=True)
             self.poller.start()
@@ -2269,6 +2363,7 @@ class Bridge:
             self.empty_inbox(self.req())
         elif kind == "end":
             lost, me = list(self.req().notes.values()), self.req()
+            self.saved_line(me)
             self.ended(me)
             for _n, text, files in lost:        # its Claude ended before it read them: a message of their own
                 self.attach, keep = files, self.attach
@@ -2391,6 +2486,7 @@ class Bridge:
         return bool(rows)
 
     def loop(self):
+        self.lost = self.lost_work()
         parallel.release(None, PANEL)       # what a tab that ended left behind
         shutil.rmtree(os.path.join(PANEL, "inbox"), ignore_errors=True)
         self.write_running()

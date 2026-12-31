@@ -13,6 +13,8 @@ by Claude, checked by Python (zero tokens).
                              "interference": {"designed": ["PIN-1 / PLANET-1"]},
                              "motion": {"spec": "SUN-1:CARRIER-1=0.2,PLANET-1=-0.333", "axis": "z",
                                         "angles": [15, 40]}}}}
+    "held": "fixed" when the user chose Fix instead of mates for this assembly: every part placed and fixed, none
+    floating. Only for an assembly in which nothing moves.
     A static assembly says so: "motion": {"none": "bracket, nothing moves"} - silence is not allowed.
     A screw / rack drive: "motion": {"linear": [{"driver": "SCREW-1", "follower": "JAW-1", "mm_per_turn": 3,
                                                   "axis": "x", "center_mm": [0, 0, 45]}]}
@@ -120,6 +122,10 @@ def validate(plan):
                     and ln.get("axis")):
                 probs.append(f"assembly: motion.linear {i + 1} needs driver, follower, mm_per_turn, axis")
         moving = isinstance(mo, dict) and not mo.get("none")
+        if acc.get("held", True) not in (True, False, "fixed"):
+            probs.append('assembly: held must be true (mates) or "fixed" (the user chose Fix)')
+        if moving and acc.get("held") == "fixed":
+            probs.append("assembly: it moves, so it needs mates: held cannot be \"fixed\"")
         tr = acc.get("travel")
         if moving and tr is None:
             probs.append('assembly: it moves, so give travel limits: travel [{"part", "axis", "range"}] for each '
@@ -202,7 +208,11 @@ def judge_assembly(acc, res):
     if res is None:
         return [_row("assembly: file", "saved", "missing", "fail")]
     rows = []
-    if acc.get("held", True):
+    if acc.get("held") == "fixed":
+        loose = [a.get("name") for a in res.get("assemblies") or [] if a.get("floating")]
+        rows.append(_row("assembly: held by mates", "fixed, none floating", loose or "none floating",
+                         "fail" if loose else "pass"))
+    elif acc.get("held", True):
         rows.append(_row("assembly: held by mates", True, res.get("held_ok"), "pass" if res.get("held_ok") else "fail"))
     n_err = len(res.get("mate_errors") or [])
     rows.append(_row("assembly: mate errors", acc.get("mate_errors", 0), n_err,

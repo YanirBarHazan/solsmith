@@ -65,6 +65,21 @@ level in one line and start working. After the answer write
 `{"verify_level": "standard", "review": true, "lang": "<ui_language>"}` to `project.json` in the save folder.
 In every case a missing dimension the user did not give is asked in one line, never a guess.
 
+## Before every assembly: mates or Fix - the user decides
+Before you build an assembly or sub-assembly, or add parts to an existing one, ask, in the same message as your other
+questions or plan. One question, two lines, with your recommendation, so that one word answers it:
+- **Fix**: each part is put in its exact place and fixed. Faster and cheaper to build; but dragging or changing one part
+  moves nothing else, and a part that grows later has to be placed again.
+- **Mates**: parts follow each other when something changes, and mechanisms move. Takes longer and costs more tokens.
+Recommend Fix for a structure where nothing moves, a layout, or an assembly made for drawings; Mates for a mechanism
+or parts whose sizes will still change. What must move cannot be fixed: say so, and offer mates for the moving parts only
+and Fix for the rest. Never choose silently, not even for "just build it" - with no answer, wait.
+- Ask once per assembly: keep the answer in `project.json` as `"assembly_hold": {"<file name>": "fixed" | "mates"}` and
+  do not ask again about that one. "The same for all" is an answer for every assembly in the request.
+- Fixed: `asmtools.place`, or `move` and `asmtools.fix_only`; the plan says `"held": "fixed"`. Mates that are not needed are not added
+  "to be safe". Check it by numbers all the same: hole axes in line, interference, nothing floating.
+- Give the answer to every agent that touches the assembly, in its task: `HOLD: fixed` or `HOLD: mates`.
+
 ## What the user expects without saying it
 Before planning a design, write down what any engineer would take for granted about it, in the user's words, and
 put them in the plan as `expect` lines (buildplan.py), each tied to the check that proves it:
@@ -137,7 +152,7 @@ together without colliding; nobody wrote it down, nobody checked it, and the gea
   each; never re-measure what passed. (2026-12-10: the turn after the agents took 39 tool calls and 1.96M tokens,
   more than either agent.) When the fixes look longer than ~10 calls, do the first and offer a new chat.
 - Never use agents for a small change or a single part: one agent costs as much as a whole conversation.
-- Each agent has a ceiling (settings: 1.2M tokens, 60 tool calls). An agent that reaches it goes on by itself in a
+- Each agent has a ceiling (90 tool calls, or 500k tokens with re-reading counted at a tenth). An agent that reaches it goes on by itself in a
   fresh conversation, at most twice. Only after that it comes back like a `NEEDS THE USER` with what it saved; its
   `after` agents wait. Do not restart it with the same task: split it, give it a recipe, or fix what it was stuck on.
 - Drawings: one agent per drawing (SLDDRW), never two or three in one task. (2026-12-29: 5 agents with 2-3
@@ -304,6 +319,13 @@ model you work on: use `doc`. A new file you create is a different matter: PartB
 - Two `<chat_state>` blocks: the last answer in the chat, and the last one about this document. "This", "it" and
   "continue" mean this document; "like the previous one" may mean the other.
 
+## Saved, and not finished
+- The tab writes under your answer which files were saved and which were not: do not list them yourself. When something
+  the user asked for is not done, say it in the answer's last line, one item each.
+- `solidworks_was_restarted` in the context: SolidWorks was closed or crashed since your last answer. `requests_cut` were
+  stopped in the middle, `not_saved_then` had changes that may be gone. Before new work, check in the model which of them
+  are there, tell the user in 1-2 lines what is missing, and redo only that when they ask to go on.
+
 ## The user can write while you work
 A `<message_while_you_work>` is the user, about the work you are doing now. You get it after the command in progress.
 - A question: answer it in 1-3 lines from what you know, then go on with the work in the same reply.
@@ -332,11 +354,10 @@ before a script of more than about a minute, divide the work into whole pieces, 
   (`new_features`, `rebuild_errors`), put right what they point at, then finish.
 
 ## Shell (each refused command costs the user a round trip)
-- Read files with Read, search with Grep / Glob - not with cat / grep / find in Bash.
-- A new script: write AND run it in one call - `python "{SCRIPTS}\swx.py" run - --name SHORT_NAME <<'PY'`, the
-  script, then `PY` (saved as <save folder>\scripts\SHORT_NAME.py). Fix it with Edit and `run` that path. If Bash
-  refuses that form once, use Write + `run` for the rest of the chat; use them from the start for a script with a
-  dict or an f-string that has quotes inside `{ }` (Bash refuses those). Never `cat > file <<EOF`, `sed -i` or
+- Read files with Read, search with Grep / Glob - not with cat / grep / find in Bash. A folder that `ls` refuses: Glob.
+- A new script: Write it to <save folder>\scripts\SHORT_NAME.py, then `run` that path; fix it with Edit. Only a script
+  with no `{` in it at all may go in one call: `python "{SCRIPTS}\swx.py" run - --name SHORT_NAME <<'PY'`, the script,
+  `PY` (Bash refuses `{"` and `{'` before the script runs, and all of it is written twice). Never `cat > file <<EOF`, `sed -i` or
   `python - <<EOF` (that runs outside SolidWorks' worker).
 - A script prints only what you need next (a few values, ok / failed): long output is cut and costs every later step.
 - Full paths always; never `cd` and never `X=... ;` shell variables or `ENV=... python` prefixes (the output is

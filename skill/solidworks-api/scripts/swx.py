@@ -198,9 +198,18 @@ def bind_job(cmd, args, environ=None):
 PRINT_HEAD, PRINT_TAIL = 600, 1400      # chars of a script's own output shown; the rest goes to last_run.txt
 
 
-def trim_printed(text, full=False, keep=os.path.join(PANEL, "last_run.txt")):
+def output_file(name="last_run.txt"):
+    """Where the whole output goes: the folder Claude was started in, when that is one of the tab's. There it may also
+    grep / tail it (elsewhere refused, 2026-12), and agents side by side do not overwrite each other's."""
+    here = os.getcwd()
+    inside = os.path.normcase(os.path.abspath(here)).startswith(os.path.normcase(os.path.join(PANEL, "agent")))
+    return os.path.join(here if inside else PANEL, name)
+
+
+def trim_printed(text, full=False, keep=None):
     """A script's print() output, short: every char shown here is re-read by every later step of the chat (the
     logs: up to 6000 chars per run). Head and tail are shown, the whole text is kept in last_run.txt."""
+    keep = keep or output_file()
     text = (text or "").rstrip()
     if full or len(text) <= PRINT_HEAD + PRINT_TAIL + 200:
         return text
@@ -340,7 +349,7 @@ if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
     if r.get("printed"):
         own = os.environ.get("SWX_OWNER")
-        print(trim_printed(r["printed"], "--full" in sys.argv, *([os.path.join(PANEL, f"last_run_{own}.txt")]
+        print(trim_printed(r["printed"], "--full" in sys.argv, *([output_file(f"last_run_{own}.txt")]
                                                                  if own and len(parallel.running()) > 1 else [])))
     if r.get("result") is not None or not r.get("ok"):
         import brief
