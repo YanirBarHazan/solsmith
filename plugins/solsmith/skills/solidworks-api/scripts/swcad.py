@@ -49,15 +49,22 @@ def _apply_script_prefs(sw):
     import json
     import tempfile
     backup = os.path.join(tempfile.gettempdir(), "solidworks_api_prefs_backup.json")
-    if os.path.exists(backup):                       # previous run did not restore
-        _saved_toggles.update({int(k): v for k, v in json.load(open(backup)).items()})
+    old = {}
+    try:
+        with open(backup, encoding="utf-8") as f:
+            old = {int(k): v for k, v in json.load(f).items()}
+    except (OSError, ValueError, AttributeError):    # none, or cut off half way: nothing to restore from
+        pass
+    if old:                                          # previous run did not restore
+        _saved_toggles.update(old)
         for name in _SCRIPT_TOGGLES:                 # toggles added since that backup was written
             _saved_toggles.setdefault(getattr(C, name), sw.GetUserPreferenceToggle(getattr(C, name)))
     else:
         for name in _SCRIPT_TOGGLES:
             k = getattr(C, name)
             _saved_toggles[k] = sw.GetUserPreferenceToggle(k)
-        json.dump({str(k): v for k, v in _saved_toggles.items()}, open(backup, "w"))
+        import filesafe
+        filesafe.write_text(backup, json.dumps({str(k): v for k, v in _saved_toggles.items()}))
     for name, val in _SCRIPT_TOGGLES.items():
         sw.SetUserPreferenceToggle(getattr(C, name), val)
 

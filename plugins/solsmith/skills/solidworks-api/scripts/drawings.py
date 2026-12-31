@@ -478,14 +478,15 @@ def make_drawing(sw, model_path, out_base, paper="A3", first_angle=True, scale=N
     vals = [v for v, _, _, _ in alld]
     rep["missing"] = [e for e in (expect or []) if not any(abs(v - e) < 1e-3 for v in vals)]
     # ---- save + export
+    import filesafe
     save_as(doc, out_base + ".SLDDRW")
     rep["files"].append(out_base + ".SLDDRW")
     for ext in exports:
         path = f"{out_base}.{ext}"
-        if os.path.exists(path):
-            os.remove(path)
-        doc.Extension.SaveAs(path, 0, 1, None, 0, 0)
-        if os.path.exists(path) and os.path.getsize(path) > 0:
+        with filesafe.replacing(path):                       # a marked-up PDF is kept; a failed export loses nothing
+            doc.Extension.SaveAs(path, 0, 1, None, 0, 0)
+            written = os.path.exists(path) and os.path.getsize(path) > 0
+        if written:
             rep["files"].append(path)
         else:
             rep["problems"].append(f"export {ext} failed")

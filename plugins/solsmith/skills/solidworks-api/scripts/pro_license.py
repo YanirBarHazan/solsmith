@@ -107,8 +107,11 @@ def protect_key(key: str) -> dict:
 
 def unprotect_key(cfg: dict) -> str | None:
     if cfg.get("key_dpapi"):
-        raw = _dpapi(base64.b64decode(cfg["key_dpapi"]), False)
-        return raw.decode() if raw else None
+        try:
+            raw = _dpapi(base64.b64decode(cfg["key_dpapi"]), False)
+        except (ValueError, TypeError):
+            raw = None
+        return raw.decode("utf-8", "replace") if raw else None
     return cfg.get("key")
 
 
@@ -117,11 +120,13 @@ def load() -> dict:
         cfg = json.loads(_config_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         cfg = {}
+    if not isinstance(cfg, dict):
+        cfg = {}
     if cfg.get("key_dpapi"):          # written by the security hardening (PR #15): Pro stayed off here without this
         key = unprotect_key(cfg)
-        cfg.pop("key_dpapi", None)
-        if key:
+        if key:                       # not readable right now: the sealed key stays in the file, save() keeps it
             cfg["key"] = key
+            cfg.pop("key_dpapi", None)
     m = machine_hash()
     if cfg.get("machine") and cfg["machine"] != m:    # the file came from another PC: nothing of it counts here
         cfg = {"machine": m}
@@ -135,8 +140,22 @@ def save(cfg: dict) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
     out = {k: v for k, v in cfg.items() if k != "key"}
     if cfg.get("key"):
+        out.pop("key_dpapi", None)
         out.update(protect_key(cfg["key"]))
-    p.write_text(json.dumps(out, indent=2), encoding="utf-8")
+    # in one step: a crash or a second writer never leaves half a file (= a lost licence)
+    tmp = p.with_name(f"{p.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    try:
+        tmp.write_text(json.dumps(out, indent=2), encoding="utf-8")
+        for attempt in range(5):
+            try:
+                os.replace(tmp, p)
+                break
+            except PermissionError:                    # antivirus / a reader holds it for a moment
+                if attempt == 4:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
+    finally:
+        tmp.unlink(missing_ok=True)
 
 
 def device_name() -> str | None:
@@ -153,6 +172,18 @@ def device_id(cfg: dict) -> str:
     if not cfg.get("device_id"):
         cfg["device_id"] = "m-" + (cfg.get("machine") or machine_hash())
     return cfg["device_id"]
+
+
+# The answers that really mean "no Pro here". Everything else (a server error, a rate limit, a company proxy's page) says
+# nothing about the licence: the PC goes on with what it has, like without a connection.
+NO_PRO = {"invalid_key", "device_limit", "subscription_required"}
+CLAIM_OVER = ("done", "expired", "unknown_claim", "none")     # the claim statuses after which polling makes no sense
+
+
+def definite_no(r: dict) -> bool:
+    if r.get("ok"):
+        return r.get("pro") is False
+    return r.get("error") in NO_PRO
 
 
 def claim_start(email: str, timeout: float = 10) -> dict:
@@ -187,7 +218,13 @@ def claim_poll(timeout: float = 10) -> dict:
         except (urllib.error.URLError, OSError):
             pass
         return {"ok": True, "status": "done", "plan": r.get("plan"), "paid_until": r.get("paid_until")}
-    if st in ("expired", "unknown_claim", "done"):     # nothing more will come for this claim
+    if st == "done":                                   # picked up before (the server gives a used key only once)
+        has = bool(cfg.get("key"))
+        for k in ("claim", "claim_at"):
+            cfg.pop(k, None)
+        save(cfg)
+        return {"ok": has, "status": "done" if has else "expired"}
+    if st in ("expired", "unknown_claim"):             # nothing more will come for this claim
         for k in ("claim", "claim_at"):
             cfg.pop(k, None)
         save(cfg)
@@ -216,7 +253,7 @@ def buy(email: str, wait_min: int = 30) -> int:
         if p["status"] == "done":
             print(f"Pro is active on this PC (paid until {str(p.get('paid_until'))[:10]}).")
             return 0
-        if p["status"] not in ("pending", "ready"):
+        if p["status"] in CLAIM_OVER:
             print(f"Stopped: {p['status']}")
             return 1
     return 2
@@ -228,12 +265,20 @@ def _post(path: str, body: dict, timeout: float = 10) -> tuple[int, dict]:  # no
     req = urllib.request.Request(SERVER + path, data=json.dumps(body).encode(), headers={"content-type": "application/json", "user-agent": USER_AGENT})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.status, json.loads(r.read() or b"{}")
+            raw = r.read()
+            try:
+                out = json.loads(raw or b"{}")
+            except ValueError:                         # a proxy's or hotel's sign-in page, not our server
+                out = None
+            return (r.status, out) if isinstance(out, dict) else (599, {"error": "not_our_server"})
     except urllib.error.HTTPError as e:
         try:
-            return e.code, json.loads(e.read() or b"{}")
-        except ValueError:
-            return e.code, {"error": f"http_{e.code}"}
+            out = json.loads(e.read() or b"{}")
+            if isinstance(out, dict):
+                return e.code, out
+        except (ValueError, OSError):
+            pass
+        return e.code, {"error": f"http_{e.code}"}
 
 
 def _token_payload(token: str | None) -> dict | None:
@@ -278,7 +323,17 @@ def remove_bundle() -> None:
     shutil.rmtree(PENDING_DIR, ignore_errors=True)
 
 
-def _write_bundle(folder: Path, files: dict) -> None:
+VERSION_FILE = "BUNDLE_VERSION"      # inside the bundle: two copies of the skill on one PC each know their own version
+
+
+def _version_of(folder: Path, recorded: str | None) -> str | None:
+    try:
+        return (folder / VERSION_FILE).read_text(encoding="utf-8").strip() or recorded
+    except OSError:
+        return recorded                                # written before the file existed
+
+
+def _write_bundle(folder: Path, files: dict, version: str | None = None) -> None:
     shutil.rmtree(folder, ignore_errors=True)
     for rel, text in files.items():
         dest = (folder / rel).resolve()
@@ -288,13 +343,16 @@ def _write_bundle(folder: Path, files: dict) -> None:
         # newline="": the server sends CRLF and text mode made it CR CR LF, which breaks every backslash line
         # continuation (2026-12-08: pro/drawing_read.py did not compile on Windows)
         dest.write_text(text.replace("\r\n", "\n"), encoding="utf-8", newline="")
+    if version:
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / VERSION_FILE).write_text(str(version), encoding="utf-8")
 
 
 def _files_of(folder: Path) -> dict:
     out = {}
     if folder.is_dir():
         for p in folder.rglob("*"):
-            if p.is_file() and "__pycache__" not in p.parts:
+            if p.is_file() and "__pycache__" not in p.parts and p.name != VERSION_FILE:
                 out[p.relative_to(folder).as_posix()] = hashlib.sha256(p.read_bytes()).hexdigest()
     return out
 
@@ -310,13 +368,30 @@ def pending_update(cfg: dict | None = None) -> dict | None:
             "added": sorted(k for k in new if k not in old), "removed": sorted(k for k in old if k not in new)}
 
 
+def _swap_in(folder: Path) -> None:
+    """`folder` becomes the installed bundle. The old one is moved aside first and comes back if the move fails, so a
+    file held open by another program never leaves half a Pro behind."""
+    old = PRO_DIR.with_name("pro.old")
+    shutil.rmtree(old, ignore_errors=True)
+    if PRO_DIR.exists():
+        if old.exists():                               # a locked leftover: use a free name
+            old = PRO_DIR.with_name(f"pro.old-{uuid.uuid4().hex[:8]}")
+        PRO_DIR.rename(old)
+    try:
+        folder.rename(PRO_DIR)
+    except OSError:
+        if old.exists():
+            old.rename(PRO_DIR)
+        raise
+    shutil.rmtree(old, ignore_errors=True)
+
+
 def apply_pending(cfg: dict | None = None) -> str:
     """The user said yes: the waiting Pro bundle replaces the installed one. -> 'updated' | 'none'."""
     cfg = cfg if cfg is not None else load()
     if not pending_update(cfg):
         return "none"
-    shutil.rmtree(PRO_DIR, ignore_errors=True)
-    PENDING_DIR.rename(PRO_DIR)
+    _swap_in(PENDING_DIR)
     cfg["bundle_version"] = cfg.pop("bundle_pending")
     save(cfg)
     return "updated"
@@ -362,16 +437,21 @@ def check(cfg: dict | None = None, timeout: float = 10) -> dict:
     try:
         status, r = _post("/v1/check", {"key": cfg["key"], "device_id": device_id(cfg), "device_name": device_name()},
                           timeout=timeout)
+        reached = bool(r.get("ok")) or definite_no(r)
     except (urllib.error.URLError, OSError):
+        reached = False
+    if not reached:                                    # no answer, or one that says nothing about the licence
         payload = _token_payload(cfg.get("token"))
         ok = bool(payload and payload.get("exp", 0) / 1000 > time.time())
         return {"pro": ok, "state": "offline" if ok else "offline_expired", "source": "offline",
                 "valid_until": time.strftime("%Y-%m-%d", time.localtime(payload["exp"] / 1000)) if payload else None}
+    if definite_no(r):                                 # device_limit also reports the licence's own state: not this PC's
+        r["pro"] = False
     r.setdefault("pro", False)
     r["source"] = "online"
     if r.get("token"):
         cfg["token"] = r["token"]
-    elif not r["pro"]:
+    elif definite_no(r):
         cfg.pop("token", None)
         remove_bundle()
     cfg["last_state"] = r.get("state") or r.get("error")
@@ -393,7 +473,18 @@ def _register_mcp(cfg: dict) -> str:
 
 def activate(key: str) -> int:
     cfg = load()
-    cfg["key"] = key.strip().upper()
+    new = key.strip().upper()
+    other = bool(cfg.get("key")) and cfg["key"] != new
+    if other:                                          # a mistyped key must not cost the working licence on this PC
+        try:
+            _, seen = _post("/v1/check", {"key": new, "device_id": device_id(cfg), "device_name": device_name()})
+        except (urllib.error.URLError, OSError):
+            seen = {"error": "offline"}
+        if not (seen.get("ok") and seen.get("pro")):
+            print(f"That key cannot be used ({seen.get('error') or seen.get('state')}). "
+                  "The licence that is already on this PC was kept.")
+            return 1
+    cfg["key"] = new
     r = check(cfg)
     if not r.get("ok"):
         msg = {"invalid_key": "Key not recognised. Check it, or contact support.",

@@ -123,7 +123,8 @@ def adopt_globals(params_py, changes):
         s, n = re.subn(rf"(\b{re.escape(name)}=)(-?[0-9.]+)", rf"\g<1>{new}", s, count=1)
         if not n:
             raise KeyError(f"{name} not found in {params_py}")
-    open(params_py, "w", encoding="utf-8").write(s)
+    import filesafe
+    filesafe.write_text(params_py, s)
 
 
 def classify_values(changes, params, tol=1e-6):

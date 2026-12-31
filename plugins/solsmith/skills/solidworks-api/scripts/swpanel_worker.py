@@ -890,10 +890,12 @@ class Worker:
             self.sw.ActivateDoc3(doc.GetTitle(), False, 0, 0)
             doc.ShowNamedView2(view, -1)
             doc.ViewZoomtofit2()
-            r = doc.Extension.SaveAs(out, 0, 1, None, 0, 0)
-            ok = r[0] if isinstance(r, tuple) else r
-            if not ok or not os.path.exists(out):
-                raise RuntimeError(f"PNG not written: {r}")
+            import filesafe
+            with filesafe.replacing(out, state=False):       # a picture of the user's with this name is kept
+                r = doc.Extension.SaveAs(out, 0, 1, None, 0, 0)
+                ok = r[0] if isinstance(r, tuple) else r
+                if not ok or not os.path.exists(out):
+                    raise RuntimeError(f"PNG not written: {r}")
         finally:
             if before_title and before_title != doc.GetTitle():
                 self.sw.ActivateDoc3(before_title, False, 0, 0)

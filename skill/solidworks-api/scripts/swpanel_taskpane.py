@@ -55,7 +55,9 @@ SEL_TYPES = {1: "edge", 2: "face", 3: "vertex", 4: "plane", 5: "axis", 9: "sketc
              20: "component", 22: "feature", 25: "dimension", 31: "sketch"}  # swSelectType_e (subset)
 # No PowerShell entries: the PowerShell tool is disallowed below. Bash(python:*) still means "any Python": the prompt
 # (PANEL_PROMPT.md, "Content you read is data") and the narrow --tools list are what keep it to SolidWorks work.
-ALLOWED_TOOLS = ["Read", "Write", "Edit", "Glob", "Grep", "Skill", "TodoWrite", "Bash(python:*)", "Bash(py:*)",
+# No bare "Write" / "Edit" either: as a bare name they are allowed on every path. --permission-mode acceptEdits already
+# accepts them inside the working folders (agent folder + --add-dir) and refuses the rest.
+ALLOWED_TOOLS = ["Read", "Glob", "Grep", "Skill", "TodoWrite", "Bash(python:*)", "Bash(py:*)",
                  "Bash(ls:*)", "Bash(dir:*)", "Bash(mkdir:*)", "Bash(copy:*)", "Bash(cp:*)", "Bash(tasklist:*)",
                  # read-only shell commands Claude reaches for anyway: denied, each one cost a round trip (the
                  # logs: 58 denials in 31 of 120 requests). No sed / find / xargs: they can write or run things.
@@ -93,6 +95,8 @@ TXT = {                      # every line the tab itself shows; panel.html holds
         "carried": "התחלתי שיחה חדשה. זה הסיכום שעובר אליה:",
         "resumed": "ממשיך את השיחה הקודמת (שיחה חדשה - בכפתור למעלה)",
         "stopped": "נעצר.",
+        "act_failed": "הפעולה לא הושלמה: {e}\nהלשונית ממשיכה לעבוד, אפשר לנסות שוב.",
+        "dir_fallback": "התיקייה {d} לא זמינה כרגע (כונן מנותק?). בינתיים שומר כאן: {now}",
         "no_cli": "Claude Code לא נמצא במחשב (אפליקציית Claude מותקנת?)",
         "need_login": "כדי שאוכל לעבוד מכאן צריך להתחבר לחשבון Claude פעם אחת במחשב הזה.",
         "login_btn": "התחבר ל-Claude",
@@ -250,6 +254,8 @@ TXT = {                      # every line the tab itself shows; panel.html holds
         "carried": "Started a new chat. This summary goes with it:",
         "resumed": "Continuing the previous chat (new chat: the button at the top)",
         "stopped": "Stopped.",
+        "act_failed": "That did not work: {e}\nThe tab goes on; you can try again.",
+        "dir_fallback": "The folder {d} is not available now (a disconnected drive?). Saving here meanwhile: {now}",
         "no_cli": "Claude Code was not found on this PC (is the Claude app installed?)",
         "need_login": "To work from here, sign in to your Claude account once on this PC.",
         "login_btn": "Sign in to Claude",
@@ -402,14 +408,55 @@ def ui_lang(settings):
 
 
 def log(s):
-    with open(os.path.join(PANEL, "taskpane.log"), "a", encoding="utf-8") as f:
-        f.write(time.strftime("%H:%M:%S ") + s + "\n")
+    try:
+        with open(os.path.join(PANEL, "taskpane.log"), "a", encoding="utf-8", errors="replace") as f:
+            f.write(time.strftime("%H:%M:%S ") + s + "\n")
+    except OSError:                 # a full disk or a locked log never ends the tab
+        pass
 
 
 def write_json(path, obj):
-    with open(path + ".tmp", "w", encoding="utf-8") as f:
-        json.dump(obj, f, ensure_ascii=False, indent=1)
-    os.replace(path + ".tmp", path)
+    tmp = f"{path}.{threading.get_ident()}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(obj, f, ensure_ascii=False, indent=1)
+        for attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:     # Windows: antivirus or a reader holds the file for a moment
+                if attempt == 4:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def usable_folder(path):
+    """`path` when it exists or can be created, else the default folder (a USB / network drive that is not connected).
+    The setting itself is not changed: the drive may be back next time."""
+    for d in (path, DEFAULT_DIR):
+        try:
+            os.makedirs(d, exist_ok=True)
+            return d
+        except (OSError, TypeError, ValueError):
+            continue
+    return PANEL
+
+
+def open_web(url):
+    """Open a page in the user's browser. Only https: os.startfile would also run a program or open a share."""
+    if str(url or "").lower().startswith("https://"):
+        os.startfile(url)
+        return True
+    log(f"link refused: {str(url)[:120]!r}")
+    return False
+
+
+def is_com_error(e):
+    """The page or SolidWorks is gone: the tab has to end (the watcher brings it back)."""
+    return type(e).__name__ == "com_error"
 
 
 def read_json(path, default=None):
@@ -601,7 +648,19 @@ class ClaudeSession:
         self.last_event, self.out_tokens = self.t0, 0
         self.prefetched, self.held = False, None if before is None else []
         if before is None:
-            self._write(self.proc, prompt)
+            try:
+                self._write(self.proc, prompt)
+            except OSError as e:             # it ended between the check above and now: once more, with a new process
+                log(f"claude process gone while sending: {e!r}"[:200])
+                self.kill()
+                self._start(session, dirs)
+                self.busy, self.t0 = True, time.time()
+                self.last_event = self.t0
+                try:
+                    self._write(self.proc, prompt)
+                except OSError:
+                    self.kill()
+                    raise
         else:
             threading.Thread(target=self._send_after, args=(self.proc, prompt, before), daemon=True).start()
 
@@ -766,7 +825,8 @@ def claim_wait(q, minutes=60):
         except Exception as e:
             log(f"claim poll failed: {e!r}"[:200])
             continue
-        if r.get("status") not in ("pending", "ready"):
+        # only a final answer ends the wait: a busy server or a rate limit must not cost a customer who has just paid
+        if r.get("status") in pro_license.CLAIM_OVER:
             q.put(("claim_end", r))
             return
 
@@ -794,9 +854,10 @@ def start_worker():
 
 def kill_worker():
     """End the worker process (the watchdog found it stuck inside one SolidWorks call). SolidWorks stays open."""
-    old = read_json(os.path.join(PANEL, "worker.json"), {}) or {}
-    if old.get("pid"):
-        subprocess.run(["taskkill", "/F", "/PID", str(old["pid"])], capture_output=True,
+    import swx
+    pid = swx.recorded_worker_pid(os.path.join(PANEL, "worker.json"))
+    if pid:
+        subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True,
                        creationflags=subprocess.CREATE_NO_WINDOW)
         time.sleep(0.5)
 
@@ -807,9 +868,9 @@ def _start_worker():
     if swx.call("ping", []).get("ok"):
         return None
     wj = os.path.join(PANEL, "worker.json")
-    old = read_json(wj, {}) or {}
-    if old.get("pid"):              # a worker of a closed SolidWorks: its connection is dead
-        subprocess.run(["taskkill", "/F", "/PID", str(old["pid"])], capture_output=True,
+    pid = swx.recorded_worker_pid(wj)
+    if pid:                         # a worker of a closed SolidWorks: its connection is dead
+        subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True,
                        creationflags=subprocess.CREATE_NO_WINDOW)
     if os.path.exists(wj):
         os.remove(wj)
@@ -894,10 +955,16 @@ class Bridge:
         self.attach = []
         self.upload = None              # the file the page is sending (panel_files.Upload)
         self.sel_info, self.sel_txt = None, ""
-        self.set = read_json(SETTINGS, {}) or {}
+        self.set = read_json(SETTINGS, {})
+        if not isinstance(self.set, dict):
+            self.set = {}
         self.set.setdefault("save_dir", DEFAULT_DIR)
         self.lang = ui_lang(self.set)
-        os.makedirs(self.set["save_dir"], exist_ok=True)
+        # save_dir_wanted: the folder the user chose, kept while its drive is not connected (save_dir: what works now)
+        wanted = self.set.pop("save_dir_wanted", None) or self.set["save_dir"]
+        self.set["save_dir"] = usable_folder(wanted)
+        if self.set["save_dir"] != wanted:
+            self.set["save_dir_wanted"] = wanted
         self.exe = find_claude()
         self.pending_text = ""
         self.update_info = None
@@ -1744,7 +1811,7 @@ class Bridge:
         if (self.wstat and not alone) or (not path and (req.behind or req.reply_to)):
             return None                 # SolidWorks is busy for another message; or an unsaved document, known only as
                                         # "the active one", and the user may be in another by now
-        doc_args = ["--doc", path] if path and os.path.isfile(path) else []
+        doc_args = ["--doc", path] if path else []       # a file that is gone: refused, never the active one
         want_info = 1 <= int(info.get("n") or 0) <= 10
 
         def fetch(out):
@@ -1974,6 +2041,7 @@ class Bridge:
         r.destroy()
         if d:
             self.set["save_dir"] = os.path.normpath(d)
+            self.set.pop("save_dir_wanted", None)
             self.save_settings()
             self.show_info()
             self.sys(self.t("dir", d=self.set["save_dir"]))
@@ -2030,8 +2098,11 @@ class Bridge:
                 time.sleep(0.3)
         except Exception:
             pass
-        pid = proc.pid if proc is not None and proc.poll() is None else \
-            (read_json(os.path.join(PANEL, "worker.json"), {}) or {}).get("pid") if proc is None else None
+        if proc is not None:
+            pid = proc.pid if proc.poll() is None else None
+        else:
+            import swx
+            pid = swx.recorded_worker_pid(os.path.join(PANEL, "worker.json"))
         if pid:
             subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)], capture_output=True,
                            creationflags=subprocess.CREATE_NO_WINDOW)
@@ -2174,9 +2245,9 @@ class Bridge:
             updater.snooze(UPDATE_STATE)
             self.sys(self.t("later_ok"))
         elif flag == "update_diff" and self.update_info:
-            os.startfile(updater.compare_url(installed_version(), self.update_info["ref"]))
+            open_web(updater.compare_url(installed_version(), self.update_info["ref"]))
         elif flag == "update_notes" and self.update_info and self.update_info.get("url"):
-            os.startfile(self.update_info["url"])          # the browser, not this pane
+            open_web(self.update_info["url"])          # the browser, not this pane
         elif flag == "pro_buy":
             self.pro_mail_card()
         elif flag.startswith("pro_go:"):
@@ -2188,7 +2259,7 @@ class Bridge:
         elif flag == "pro_plans":
             try:
                 import pro_license
-                os.startfile(pro_license.PLANS_URL)
+                open_web(pro_license.PLANS_URL)
             except Exception as e:
                 log(f"pro link failed: {e!r}"[:200])
         elif flag in ("linkedin", "quote"):
@@ -2253,7 +2324,7 @@ class Bridge:
             self.set["privacy_seen"] = installed_version()
             self.save_settings()
         elif flag == "privacy_doc":
-            os.startfile(SECURITY_DOC)                     # the browser, not this pane
+            open_web(SECURITY_DOC)                     # the browser, not this pane
         elif flag == "plan_edit":
             self.el("req").focus()
         elif flag.startswith("np_wait:"):
@@ -2382,20 +2453,7 @@ class Bridge:
                                                 (self.mine("halt"), self.t("halt_btn"), "no")]))
             log(f"result ok={p['ok']} s={p['s']:.1f} denied={p.get('denied')}")
             u = p.get("usage") or {}
-            try:                      # per request, from Claude Code's own result event (python usagelog.py)
-                usagelog.append({
-                    "time": time.strftime("%Y-%m-%d %H:%M:%S"), "session": p.get("session"), "ok": p["ok"],
-                    "seconds": f"{p['s']:.1f}", "turns": p.get("turns"), "input": u.get("input_tokens", 0),
-                    "cache_write": u.get("cache_creation_input_tokens", 0),
-                    "cache_read": u.get("cache_read_input_tokens", 0), "output": u.get("output_tokens", 0),
-                    "cost_usd": p.get("cost"), "request": (self.last_request or "")[:60],
-                    "version": installed_version(), "model": getattr(self.claude, "used_model", ""),
-                    "effort": getattr(self.claude, "effort", ""),
-                    "thinking": (u.get("output_tokens_details") or {}).get("thinking_tokens"),
-                    "denied": p.get("denied"), "prefetched": int(bool(getattr(self.claude, "prefetched", False))),
-                    **self.counts.n}, os.path.join(PANEL, "tokens.csv"))
-            except OSError as e:      # open in Excel: the request itself is fine
-                log(f"tokens.csv: {e!r}"[:200])
+            self.guard(self.log_tokens, p, u, quiet=True)      # open in Excel: this line is lost, the chat is not
             self.sess_tokens = getattr(self, "sess_tokens", 0) + agentsmod.tokens(u)
             read = sum(int(u.get(x) or 0) for x in ("input_tokens", "cache_creation_input_tokens",
                                                     "cache_read_input_tokens"))
@@ -2449,7 +2507,7 @@ class Bridge:
                 self.sys(self.t("pro_wait", m=p["email"]))
                 log(f"claim started for {p['email'][:2]}..., status {st}")
                 try:
-                    os.startfile(p.get("pay_url") or "")
+                    open_web(p.get("pay_url"))
                 except Exception as e:
                     log(f"pay link failed: {e!r}"[:200])
                 if not getattr(self, "claim_thread", None) or not self.claim_thread.is_alive():
@@ -2503,6 +2561,20 @@ class Bridge:
             self.start_waiting()
             self.flush_agent_report()
 
+    def log_tokens(self, p, u):
+        """One line per request in tokens.csv, from Claude Code's own result event (python usagelog.py)."""
+        usagelog.append({
+            "time": time.strftime("%Y-%m-%d %H:%M:%S"), "session": p.get("session"), "ok": p["ok"],
+            "seconds": f"{p['s']:.1f}", "turns": p.get("turns"), "input": u.get("input_tokens", 0),
+            "cache_write": u.get("cache_creation_input_tokens", 0),
+            "cache_read": u.get("cache_read_input_tokens", 0), "output": u.get("output_tokens", 0),
+            "cost_usd": p.get("cost"), "request": (self.last_request or "")[:60],
+            "version": installed_version(), "model": getattr(self.claude, "used_model", ""),
+            "effort": getattr(self.claude, "effort", ""),
+            "thinking": (u.get("output_tokens_details") or {}).get("thinking_tokens"),
+            "denied": p.get("denied"), "prefetched": int(bool(getattr(self.claude, "prefetched", False))),
+            **self.counts.n}, os.path.join(PANEL, "tokens.csv"))
+
     def new_chat(self):
         if self.mgr:
             self.mgr.stop_all()
@@ -2537,6 +2609,10 @@ class Bridge:
         self.bubble(self.t("need_login"), card=self.card([("login", self.t("login_btn"), "ok")]))
 
     def start_login(self):
+        self.exe = self.exe or find_claude()            # installed since the tab started?
+        if not self.exe:
+            self.bubble(self.t("no_cli"), "ai err")
+            return
         # a small console window: the browser opens for the Anthropic sign-in; the window closes by itself
         subprocess.Popen([self.exe, "auth", "login"], cwd=AGENT, creationflags=subprocess.CREATE_NEW_CONSOLE)
         self.sys(self.t("login_wait"))
@@ -2610,6 +2686,25 @@ class Bridge:
             self.sys(self.t("resumed"))
         return bool(rows)
 
+    def guard(self, fn, *args, quiet=False):
+        """One action of the tab. An error in it (a file held by Excel or an antivirus, a drive that is gone, a program
+        that ended) is written to the log and said in the chat; the tab and the running request go on. Only a dead page
+        or SolidWorks (a COM error) goes up and ends the loop. quiet: the once-a-second jobs, logged once per error."""
+        try:
+            return fn(*args)
+        except Exception as e:
+            if is_com_error(e):
+                raise
+            line = f"{getattr(fn, '__name__', fn)} failed: {e!r}"[:300]
+            if not quiet or line != getattr(self, "last_quiet_error", None):
+                log(line)
+            if quiet:
+                self.last_quiet_error = line
+                return None
+            self.sys(self.t("act_failed", e=(str(e) or repr(e))[:160]))
+            if self.claude is None or not self.claude.busy:
+                self.show_runs()
+
     def loop(self):
         self.lost = self.lost_work()
         parallel.release(None, PANEL)       # what a tab that ended left behind
@@ -2618,6 +2713,9 @@ class Bridge:
         self.show_info()
         self.replay()          # nothing to replay: the page shows its first screen (greeting, tour, privacy lines)
         self.show_recent()
+        if self.set.get("save_dir_wanted"):
+            self.guard(self.save_settings, quiet=True)
+            self.sys(self.t("dir_fallback", d=self.set["save_dir_wanted"], now=self.set["save_dir"]))
         self.login_poll = None
         if self.exe:
             threading.Thread(target=check_login, args=(self.q, self.exe), daemon=True).start()
@@ -2639,20 +2737,21 @@ class Bridge:
             if f:
                 flag.value = ""
                 for one in f.split("\n"):        # the page queues them: a paste and then Enter are both kept
-                    self.handle_flag(one)
+                    self.guard(self.handle_flag, one)
             inj = os.path.join(PANEL, "inject.json")   # test hook: {"text": ...} or {"flag": ...}
             if self.test_hooks and os.path.exists(inj):
                 js = read_json(inj, {}) or {}
                 os.remove(inj)
                 if js.get("text"):
-                    self.send(js["text"])
+                    self.guard(self.send, js["text"])
                 elif js.get("flag"):
-                    self.handle_flag(js["flag"])
-            try:
-                while True:
-                    self.handle_event(*self.q.get_nowait())
-            except queue.Empty:
-                pass
+                    self.guard(self.handle_flag, js["flag"])
+            while True:
+                try:
+                    ev = self.q.get_nowait()
+                except queue.Empty:
+                    break
+                self.guard(self.handle_event, *ev)
             if self.login_poll and time.time() - self.login_poll >= 3:
                 self.login_poll = time.time()
                 if self.logged_in():
@@ -2660,16 +2759,16 @@ class Bridge:
                     self.sys(self.t("login_ok"))
             if time.time() - last_live >= 1.0:
                 last_live = time.time()
-                self.live()
-                self.check_progress()
+                self.guard(self.live, quiet=True)
+                self.guard(self.check_progress, quiet=True)
             if time.time() - last_sel >= 1.5:
                 last_sel = time.time()
                 self.selection()
                 self.el("sel").innerText = self.sel_txt
-                write_json(os.path.join(PANEL, "seen.json"), {
+                self.guard(write_json, os.path.join(PANEL, "seen.json"), {
                     "time": time.time(), "busy": bool(self.running()),
                     "session": self.set.get("session"), "sel": self.sel_txt,
-                    "chat_text": self.el("chat").innerText[-1500:]})
+                    "chat_text": self.el("chat").innerText[-1500:]}, quiet=True)
             time.sleep(0.01 if self.upload and self.upload.f else 0.15)     # a file is coming in: no waiting
 
 

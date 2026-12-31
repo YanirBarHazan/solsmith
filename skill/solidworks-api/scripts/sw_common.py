@@ -213,8 +213,27 @@ def save_doc(doc):
     return r
 
 
+def _keep_unsaved(doc):
+    """CloseDoc throws unsaved edits away without asking. A window the user can see, with unsaved changes, is copied to
+    the backup folder first. False: the copy could not be made, so the document must stay open."""
+    import filesafe
+    try:
+        if not (doc.Visible and doc.GetSaveFlag()):
+            return True
+        dst = filesafe.backup_path(doc.GetPathName())
+        doc.Extension.SaveAs(dst, 0, 1 | 2, None, 0, 0)          # Silent | Copy: the open document keeps its name
+        if os.path.exists(dst) and os.path.getsize(dst) > 0:
+            print(f"   note: {doc.GetTitle()} had unsaved changes - copy kept at {dst}", flush=True)
+            return True
+    except Exception as e:  # noqa: BLE001 - whatever failed, the edits are still only in SolidWorks
+        print(f"   note: {e!r:.200}", flush=True)
+    print(f"   note: {doc.GetTitle()} has unsaved changes that could not be copied - left open", flush=True)
+    return False
+
+
 def close_out_docs(sw):
-    """Close docs saved in OUT or created by this process. Never touches other documents."""
+    """Close docs saved in OUT or created by this process. Never touches other documents. Unsaved edits in a visible
+    window are copied to the backup folder first."""
     closed = []
     doc = sw.GetFirstDocument()
     docs = []
@@ -227,7 +246,7 @@ def close_out_docs(sw):
         # documents saved in OUT or any sub-folder of it (cad/_test test parts too: left open after a failed run
         # they block a later SaveAs of the same name), or unsaved documents this process created
         inside = p != "" and os.path.normcase(os.path.abspath(p)).startswith(os.path.normcase(os.path.abspath(OUT)) + os.sep)
-        if (p == "" and d.GetTitle() in CREATED) or inside:
+        if (p == "" and d.GetTitle() in CREATED) or (inside and _keep_unsaved(d)):
             closed.append(d.GetTitle())
             sw.CloseDoc(d.GetTitle())
     return closed

@@ -15,6 +15,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 import urllib.request
 
@@ -163,8 +164,15 @@ def update_command(ref):
     """The installer pinned to `ref`, as PowerShell runs it (the same line as the README's pinned install)."""
     if not re.match(r"^[\w.\-/]+$", ref):
         raise ValueError(f"bad ref {ref!r}")
+    # the tab has closed itself by now: whatever stops the installer (no network, a locked file), bring a tab back
+    python = os.path.join(os.path.dirname(sys.executable or ""), "python.exe")
+    ensure = " ".join("'" + p.replace("'", "''") + "'" for p in (
+        python if os.path.exists(python) else sys.executable or "python",
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "install_panel.py")))
     return (f"$env:SW_INSTALL_REF='{ref}'; Start-Sleep 3; "
-            f"irm https://raw.githubusercontent.com/{REPO}/{ref}/install.ps1 | iex")
+            f"try {{ irm https://raw.githubusercontent.com/{REPO}/{ref}/install.ps1 | iex }} "
+            "catch { Write-Host ('Update failed: ' + $_) -ForegroundColor Yellow } "
+            f"finally {{ & {ensure} --ensure }}")
 
 
 def start_update(ref):
