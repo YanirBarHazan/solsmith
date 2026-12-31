@@ -1,6 +1,7 @@
 # Getting started: from zero to your first part
 
-No code, about 5 minutes. You need a Windows PC with SolidWorks and a Claude account; the installer adds everything else.
+No code, about 5 minutes. You need a Windows PC with SolidWorks and a **paid** Claude account
+(Pro, Max, Team...; the free one does not include Claude Code, which runs the tab). The installer adds everything else.
 
 ```mermaid
 flowchart TD
@@ -33,16 +34,20 @@ A blue window prints one line per step:
 |---|---|
 | `[OK] Python` | found Python, or installed Python 3.12 with winget |
 | `[OK] Claude Code` | found the Claude app's Claude Code, or installed Claude Code |
+| `[OK] Git for Windows` | found it, or installed it: Claude Code runs its commands through it. Windows may ask for permission |
+| `[OK] SolidWorks` | found SolidWorks on this PC |
 | `[OK] skill 2.x -> ...` | installed the skill in `%USERPROFILE%\.claude\skills\solidworks-api` |
 | `OK pywin32`, `OK tab watcher running` | the Claude tab: starts now and at every Windows sign-in |
-| `Done.` | ready |
+| `Done.` | ready, with the three next steps |
+
+A yellow `[!!]` line says what is missing and where to get it; run the installer again after that.
 
 Windows may show *"Windows protected your PC"* for `install.cmd`: click **More info → Run anyway**.
 
 ## 3. Open SolidWorks
 
 The **Claude** tab appears in the Task Pane on the right, about 10 seconds after SolidWorks opens.
-First time only: click **connect to Claude** in the tab; a browser opens, approve, and the tab notices by itself.
+First time only: click **Sign in to Claude** in the tab; a browser opens, approve, and the tab notices by itself.
 
 Optional self test (one minute, builds and checks a small part), with SolidWorks open:
 
@@ -53,6 +58,11 @@ python "%USERPROFILE%\.claude\skills\solidworks-api\scripts\smoke_test.py"
 It should end with `SMOKE TEST OK`. Anything else: [troubleshooting](troubleshooting.md).
 
 ## 4. Your first part
+
+**One click:** press **Build me a sample part** at the top of the tab, then send. Claude builds a small aluminium flange
+from nothing and shows the measured numbers. The button goes away after your first chat.
+
+Your own part:
 
 1. Easiest: type in the Claude tab inside SolidWorks. (Or open Claude Code in an empty project folder, for example `Documents\bracket`.)
 2. Ask in plain words, with the measurements you know:
@@ -83,6 +93,12 @@ sequenceDiagram
 ```
 
 The parts are saved in `parts\` inside your project folder, as normal `.sldprt` files. Open them in SolidWorks like any other part.
+
+## 5. Trying Pro
+
+Pro adds sheet metal with flat DXF, exploded views, a manufacturing package and more ([the full list](../PLANS.md)).
+In the tab: **... menu → Pro and the free trial → 14 days free**, type your email, and Pro turns on on that PC. No card.
+When the 14 days end Pro turns off by itself; your files and the free version stay.
 
 ## Good habits that save time and credits
 

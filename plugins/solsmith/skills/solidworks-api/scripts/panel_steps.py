@@ -119,6 +119,13 @@ def parse_reply(text):
     return text, plan, marker
 
 
+def asks(text):
+    """Does this reply wait for the user: a plan / approve / next marker, or a question in its last lines?"""
+    show, _plan, marker = parse_reply(text)
+    tail = [x for x in show.split("\n") if x.strip()][-3:]
+    return bool(marker) or any("?" in x for x in tail)
+
+
 def selection_text(doc, types, lang="he"):
     if not types:
         return doc
