@@ -28,9 +28,12 @@ THEN = re.compile(r"\[\[THEN\]\]\s*(.+)", re.S)
 RETRIES = 1           # an agent cut by a fault (not by its own work) starts once more, from what it saved
 # One agent's ceiling (2026-12-09: the carrier agent alone read 1.65M tokens, mostly re-reading its own context
 # through trial runs). Past either, the agent is stopped and reported like a [[NEED]]: what it saved stays, the
-# agents after it wait, and the main chat decides. Tokens count everything read (cache reads too).
-AGENT_TOKENS = int(os.environ.get("SWPANEL_AGENT_TOKENS") or 1_200_000)
-AGENT_CALLS = int(os.environ.get("SWPANEL_AGENT_CALLS") or 60)
+# agents after it wait, and the main chat decides. What counts is `cost`: new tokens, and a tenth of what is read again
+# from the cache. 2026-12-31: with every cache read counted in full, 13 of 23 goes were cut at 1.2M in the middle of
+# their work (34-57 tool calls) with only 100-137k new tokens each; that is a cost of 200-240k.
+AGENT_TOKENS = int(os.environ.get("SWPANEL_AGENT_TOKENS") or 500_000)
+AGENT_CALLS = int(os.environ.get("SWPANEL_AGENT_CALLS") or 90)
+CACHE_READ = 0.1
 # At its ceiling an agent goes on in a FRESH process: most of its tokens were its own conversation read again, so a
 # new one with a short handover (what it did, which files) is cheaper than going on, and nobody has to restart it.
 # 2026-12-29: 7 of 10 drawing agents stopped at the ceiling and their tasks were started over by hand. Each go has
@@ -58,10 +61,15 @@ NEED = re.compile(r"\[\[NEED\]\]\s*(.+)", re.S)
 
 
 def tokens(usage):
-    """Tokens one agent used: everything Claude read and wrote (cache reads count, at a lower price)."""
+    """New tokens: what Claude read for the first time and what it wrote. Its own conversation, read again from the
+    cache at every step, is not in it: shown as one number it looked like a million tokens of work."""
     u = usage or {}
-    return sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens",
-                                             "output_tokens"))
+    return sum(int(u.get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "output_tokens"))
+
+
+def cost(usage):
+    """What the ceiling counts: new tokens, and cache reads at their share of the price."""
+    return tokens(usage) + int(int((usage or {}).get("cache_read_input_tokens") or 0) * CACHE_READ)
 
 
 def _sum_usage(usages):
@@ -289,7 +297,7 @@ class AgentManager:
                 a.state = "failed"
                 if final is not None and final.get("result"):
                     a.text = final["result"].strip()
-            if final is not None and tokens(final.get("usage")) >= tokens(a.usage):
+            if final is not None and cost(final.get("usage")) >= cost(a.usage):
                 a.usage = final.get("usage") or {}
             if a.state == "failed" and self._retry(a, final):
                 return
@@ -310,7 +318,7 @@ class AgentManager:
 
     def _over(self, a):
         """Past its token or tool-call ceiling: stop the process (the stream then ends) and say why."""
-        used, calls = tokens(a.usage) - a.base_tokens, len(a.steps) - a.base_calls
+        used, calls = cost(a.usage) - a.base_tokens, len(a.steps) - a.base_calls
         if self.max_tokens and used > self.max_tokens:
             a.over = f"{used // 1000}k tokens of {self.max_tokens // 1000}k, after {calls} tool calls"
         elif self.max_calls and calls > self.max_calls:
@@ -351,7 +359,7 @@ class AgentManager:
             f"Its last steps: {'; '.join(done[-8:]) or 'none'}\n"
             f"Its last words: {_last_words(a.text) or 'none'}")
         a.go += 1
-        a.base_tokens, a.base_calls = tokens(a.usage), len(a.steps)
+        a.base_tokens, a.base_calls = cost(a.usage), len(a.steps)
         self._requeue(a)
         return True
 
@@ -474,7 +482,7 @@ def agent_card(a, lang="he"):
     if a.get("images"):
         img = f'<img class="ath" src="file:///{_esc(a["images"][-1].replace(chr(92), "/"))}">'
     secs = (f' · {a["s"]:.0f} ' + ("שנ'" if lang == "he" else "s")) if a.get("s") else ""
-    if a.get("tokens"):                     # live while it runs; the ceiling is AGENT_TOKENS
+    if a.get("tokens"):                     # live while it runs: new tokens only
         secs += f" · {a['tokens'] // 1000}K"
     return (f'<div class="ag {a["state"]}" onclick="act(\'agent:{a["id"]}\')">{img}'
             f'<span class="dot2{pulse}" style="background:{col}"></span>'
@@ -489,7 +497,8 @@ ASSEMBLY = re.compile(r"\.sldasm|\bassembl|\bmate", re.I)
 def pick_model(task, model, default):
     """The model an agent runs on. A task that builds parts from recipes and assembles nothing gets haiku when the
     plan names none (2026-12-10 vise: the plan said 'recipe', the agent lines named no model, and both agents ran
-    on the default - the same tokens at about 3x the price). An explicit `model:` always wins."""
+    on the default - the same tokens at a far higher price: 2026-12-30 sonnet $2 / $10 per million in / out, haiku $0.1 / $0.5
+    while its context stays under 100k tokens, 5x that above). An explicit `model:` always wins."""
     if model:
         return model
     if RECIPE_ONLY.search(task or "") and not ASSEMBLY.search(task or ""):

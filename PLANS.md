@@ -38,13 +38,22 @@ monthly reports; 8 parallel agents.
 **Coming soon:** full stress study in SolidWorks Simulation, advanced drawing sets, true-shape nesting,
 whole-project update.
 
-**Pro:** subscription page coming soon. **Company:** message
+**Pro:** start with 14 days free, from the Claude tab in SolidWorks (**14 days free** on the Pro card, or **... menu →
+Pro and the free trial**). **Company:** message
 **[Yanir Bar Hazan on LinkedIn](https://www.linkedin.com/in/yanir-hazan)** with your company name and roughly how many
 engineers will use it.
 
 ## License in one line
 The free version is under [PolyForm Shield 1.0.0](LICENSE): use it anywhere, including at work. Do not sell it or
 build a competing product from it. Pro and company features are a separate commercial service.
+
+## The free trial
+14 days of everything in Pro, on up to 2 PCs. In the tab: **14 days free** -> your email -> Pro turns on on that PC. No
+card, nothing to cancel: when the 14 days end, Pro turns off by itself, your files stay yours and the free version keeps
+working. Once per person and PC. Without the tab:
+```
+python "%USERPROFILE%\.claude\skills\solidworks-api\scripts\pro_license.py" trial you@example.com
+```
 
 ## Activating Pro
 No key to copy: in SolidWorks, Claude tab -> **Upgrade to Pro** -> the email you will pay with -> pay. Pro turns on

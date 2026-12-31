@@ -112,20 +112,34 @@ follows the Windows display language). The page reads it from `panel.html#he` / 
 First use: the tab offers "Connect to Claude" (`claude auth login` of the Claude Code that ships with the Claude
 app; once per computer).
 How it works: `CreateTaskpaneView2` + `AddControl("Shell.Explorer.2")` hosts `swpanel/html/panel.html`; the Python
-process drives the page over COM (all DOM access on its main thread). One persistent headless Claude Code process
-(stream-json, `--resume` = one conversation until "new chat"), started with: no MCP servers, only the built-in
+process drives the page over COM (all DOM access on its main thread). A headless Claude Code process (stream-json) per
+request: a fresh, short conversation that carries `<state>` (`"fresh_chat": false` = one long chat), started with: no MCP servers, only the built-in
 tools Bash/Read/Write/Edit/Glob/Grep (fixed context 39.5k -> 9.6k tokens per round), PowerShell tool disabled
-(~7 s per call), effort medium, the system prompt `swpanel/PANEL_PROMPT.md`.
+(~7 s per call), effort medium, the system prompt `swpanel/PANEL_PROMPT.md` with the library page filled in
+(`scripts/libmap.py`: signatures read from the source at tab start). While it starts, the tab reads the model card of the
+request's document (and the selection) and sends them along (`card_reader`; `"send_card": false` turns it off).
+`settings.json` `"effort"` and `"model"` (e.g. `opus`, `sonnet`; default: the account's model) change what it runs on.
 Look (2026-11-19): dark engineering theme (IE11-safe CSS, no variables), telemetry strip (SEL / DIR), numbers with
 units highlighted, insight cards from tagged lines (`[למה]` `[ייצור]` `[ייעול]` `[שים לב]` `[הנחה]`, rendered by
 `Panel.rich`), quick-prompt chips (manufacturing check, optimisation, explain the model). The prompt makes Claude
 a manufacturing engineer: result first, then measured, model-specific insights (`references/manufacturing.md`).
-Features: bubbles with time, live step line, Stop, New chat, save folder, file attachments, Approve / Reject cards
+Features: bubbles with time, live step line, Stop, New chat, save folder, file attachments (button, drag and drop, Ctrl+V or the menu for a copied picture or file: `panel_files.py`),
+Claude's internal summary closed under "Read more", Approve / Reject cards
 (`[[APPROVE]]` - required for rebuild from scratch, delete, overwrite), history restored when the tab reopens.
 Files: `~/.solidworks-api/swpanel/` - settings.json, chat.log.jsonl, tokens.csv (per request, from Claude Code's
-result event), taskpane.log, agent/ (Claude's working folder).
+result event, with version, model, effort and what the steps were: `python usagelog.py` compares versions), taskpane.log, agent/ (Claude's working folder).
+
+## Messages side by side (`parallel.py`)
+Up to 3 messages run at once (settings.json `max_requests`), each its own Claude on the document that was active when it
+was sent, with its own card, clock and Stop. SolidWorks does one command at a time: the worker's queue. A message about
+the document being worked on goes into that work: Claude reads it after the command in progress, a script stops for it
+at its next `stage()`, and "Fix now" stops the script at once while its Claude goes on. Waits: a model together with a drawing or assembly that uses it, a document that is not saved
+yet. Two drawings run together, also of one model; a model is changed by one message at a time (`swx.py claim`).
+Buttons under an answer go on with that answer's document. Not yet run in a live SolidWorks (2026-12-31).
 
 ## Tests
+- `tools/panel_bench.py` (repository) - what the tab sends on every step and which commands Claude Code refuses, with
+  the real command line and no account. Run it before and after a change to the prompts.
 - `swpanel_bench.py` - 5 fixed requests on a test plate, each result checked by measurement; tokens per request.
   2026-11-18: input tokens 814,766 -> 116,900 (-86%) after the tool / prompt changes, all 5 PASS.
 - `swpanel_seltest.py` - selection in a skill-built SUB / TOP assembly vs SolidWorks Measure: radius 5.5 +-0.001,

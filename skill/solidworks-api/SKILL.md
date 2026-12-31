@@ -25,7 +25,8 @@ first time: click 'connect to Claude' in the tab". If pywin32 or Claude Code is 
   2. review report (one-page PDF) at the end and at each gate - default yes;
   3. start check - only when the SolidWorks version was never tested here (`preflight.py` runs minutes);
   4. your restated understanding of the design in 3-6 lines + every value you would otherwise assume -> "is this
-     right?".
+     right?";
+  5. for an assembly: mates or Fix (`dialogue.md` 0.5) - asked before EVERY assembly, also when parts are added to one.
 Then the design-brief round (`dialogue.md` 1). Write the answers to `project.json`; when the project folder
 already has `project.json` with `verify_level`, do not ask again - state the saved answers in one line and go on.
 **C. Pro line** - `install_panel.py --check` (A) ends with a `PRO:` line (or run `python scripts/pro_license.py banner`).
@@ -75,8 +76,9 @@ in SolidWorks. Never pretend to try and fail, never argue; repeat the same short
    the model, understand it from the tree and change it. Only the skeleton / base component is fixed: seeds are
    mated to a skeleton part and repeats are patterns driven by assembly equations, so a value edited in Tools >
    Equations moves the model (`references/assemblies.md` 13). `asmtools.check_held()` enforces it: more than one
-   Fixed component or a floating one FAILS the assembly. Computed-transform placement is a measured fallback, used
-   only when the user approved it (`check_held(fixed_ok="reason")`).
+   Fixed component or a floating one FAILS the assembly. All of this is for an assembly the user wants with mates: ask
+   before each one, mates or Fix. When they choose Fix (faster, cheaper, nothing follows a change), place by computed
+   transform and fix every part (`check_held(fixed_ok="the user chose Fix")`; plan: `"held": "fixed"`).
    Build for change: every value a client may change is ONE global that SolidWorks propagates (assemblies.md 14).
    This holds for throwaway test and benchmark models too, and say in one line before a test model appears in the
    user's SolidWorks.
@@ -183,7 +185,7 @@ the warnings before answering a complaint; a warning that repeats is a fix to th
   `check_held` (the held-by-mates gate).
 - `recipe.py` - a part as a short JSON recipe (sketches, extrude / cut, planes, axes, patterns, mirror) with accept
   values asserted before save; `buildplan.py` - the build plan (`expect`: what the user takes for granted, each
-  tied to a check) + acceptance gate (`gate --plan`); `learned.py` - what worked on this machine, found by keyword;
+  tied to a check) + acceptance gate (`gate --plan`); `learned.py` - what worked on this machine, found by keyword; `myrules.py` - this user's standing rules per topic (read `myrules.py show drawings` before drawing work);
   `brief.py` - every tool answer as one short line (empty keys out, 6 digits, long lists cut; `--full` for all).
 - `patterns.py` - turns a placement list into seeds + linear patterns. `hygiene.py` - stale locks, stall detector.
 - `daylog.py` - the day log: recorder (started by `connect()`, nothing to call) and the one-page day report, with

@@ -129,3 +129,30 @@ def test_gate_finds_parts_in_the_agents_own_folder(tmp_path):
     got = bp.path_of(plan, "JAW.SLDPRT", "jaw")
     assert got == str(tmp_path / "agents" / "jaw" / "JAW.SLDPRT")
     assert bp.path_of(plan, "JAW.SLDPRT") == str(proj / "JAW.SLDPRT")      # no agent named: the plan's folder
+
+
+def test_an_assembly_the_user_wants_fixed():
+    acc = {"held": "fixed", "interference": {}, "motion": {"none": "a frame"}}
+    plan = {"parts": {}, "assembly": {"file": "a.SLDASM", "accept": acc}}
+    assert not [p for p in bp.validate(plan) if "held" in p]
+    res = {"held_ok": False, "mate_errors": [], "assemblies": [{"name": "a", "ok": False, "fixed": 9, "floating": 0}]}
+
+    def held(r):
+        return [x for x in bp.judge_assembly(acc, r) if "held" in str(x)][0]
+    assert "pass" in str(held(res))
+    res["assemblies"][0]["floating"] = 1
+    assert "fail" in str(held(res))
+    acc["motion"] = {"spec": "A-1:B-1=2"}
+    assert any("needs mates" in p for p in bp.validate(plan))
+
+
+def test_designed_pairs_match_the_names_solidworks_reports():
+    """asmtools.interferences drops the instance number ("PIN", "PLANET"); plans name parts as in the tree."""
+    acc = {"held": False, "interference": {"designed": ["PIN-1 / PLANET-2", "BOLT-10 / NUT"]}}
+
+    def status(*names):
+        rows = bp.judge_assembly(acc, {"interference": {"rows": [{"components": list(names), "mm3": 1.0}]}})
+        return next(r["status"] for r in rows if "interference" in r["check"])
+    assert status("PIN", "PLANET") == "pass" and status("PIN-1", "PLANET-2") == "pass"
+    assert status("BOLT-10", "NUT") == "pass"                    # a file whose own name ends with a number
+    assert status("PLANET", "RING") == "fail" and status("PIN", "RING") == "fail"

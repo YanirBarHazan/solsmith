@@ -8,6 +8,7 @@ import threading
 import time
 
 import install_panel
+import panel_files
 import pro_license as pl
 import pytest
 import swpanel_taskpane as tp
@@ -115,7 +116,7 @@ class Bridge(tp.Bridge):
     def sys(self, text):
         self.said.append(text)
 
-    def busy(self, on):
+    def show_runs(self):
         pass
 
 
@@ -172,9 +173,9 @@ def test_attaching_the_same_name_twice_keeps_both(tmp_path):
     for d, text in (("a", "one"), ("b", "two"), ("a", "one")):
         (tmp_path / d).mkdir(exist_ok=True)
         (tmp_path / d / "plate.dxf").write_text(text)
-        tp.free_copy(str(tmp_path / d / "plate.dxf"), str(att))
+        panel_files.save_copy(str(tmp_path / d / "plate.dxf"), str(att))
     assert {p.name: p.read_text() for p in att.iterdir()} == {"plate.dxf": "one", "plate (2).dxf": "two"}
-    assert tp.free_copy(str(att / "plate.dxf"), str(att)) == str(att / "plate.dxf")
+    assert panel_files.save_copy(str(att / "plate.dxf"), str(att)) == str(att / "plate.dxf")
 
 
 def test_only_https_links_are_opened(monkeypatch):

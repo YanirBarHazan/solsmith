@@ -13,6 +13,8 @@ by Claude, checked by Python (zero tokens).
                              "interference": {"designed": ["PIN-1 / PLANET-1"]},
                              "motion": {"spec": "SUN-1:CARRIER-1=0.2,PLANET-1=-0.333", "axis": "z",
                                         "angles": [15, 40]}}}}
+    "held": "fixed" when the user chose Fix instead of mates for this assembly: every part placed and fixed, none
+    floating. Only for an assembly in which nothing moves.
     A static assembly says so: "motion": {"none": "bracket, nothing moves"} - silence is not allowed.
     A screw / rack drive: "motion": {"linear": [{"driver": "SCREW-1", "follower": "JAW-1", "mm_per_turn": 3,
                                                   "axis": "x", "center_mm": [0, 0, 45]}]}
@@ -37,6 +39,7 @@ judging half (no SolidWorks), so it is tested anywhere.
 """
 import json
 import os
+import re
 import sys
 
 PART_KEYS = {"volume_mm3", "tol_pct", "bbox_mm", "bbox_tol_mm", "bodies", "rebuild_errors"}
@@ -57,6 +60,22 @@ WORDS = {"he": {"not_checked": "לא נבדק", "missing": "הקובץ חסר", 
                 "bodies": "bodies", "rebuild": "rebuild errors", "held": "held by mates", "mates": "mate errors",
                 "interference": "interference", "motion": "motion", "part": "part", "file": "file",
                 "accept": "accept"}}
+
+
+def designed_pairs(designed):
+    """The pairs a plan allows to overlap ("PIN-1 / PLANET-1") as keys to compare with the names interference
+    detection reports. Those come without the instance number ("PIN / PLANET", asmtools.interferences), so each pair
+    is kept both ways; before 2026-12-30 a designed pair written as in the tree never matched and the gate failed."""
+    out = set()
+    for p in designed or ():
+        names = [n.strip() for n in p.split(" / ")]
+        for v in (names, [re.sub(r"-\d+$", "", n) for n in names]):
+            out.add(pair_key(v))
+    return out
+
+
+def pair_key(names):
+    return " / ".join(sorted(set(names)))
 
 
 def load(path):
@@ -120,6 +139,10 @@ def validate(plan):
                     and ln.get("axis")):
                 probs.append(f"assembly: motion.linear {i + 1} needs driver, follower, mm_per_turn, axis")
         moving = isinstance(mo, dict) and not mo.get("none")
+        if acc.get("held", True) not in (True, False, "fixed"):
+            probs.append('assembly: held must be true (mates) or "fixed" (the user chose Fix)')
+        if moving and acc.get("held") == "fixed":
+            probs.append("assembly: it moves, so it needs mates: held cannot be \"fixed\"")
         tr = acc.get("travel")
         if moving and tr is None:
             probs.append('assembly: it moves, so give travel limits: travel [{"part", "axis", "range"}] for each '
@@ -202,7 +225,11 @@ def judge_assembly(acc, res):
     if res is None:
         return [_row("assembly: file", "saved", "missing", "fail")]
     rows = []
-    if acc.get("held", True):
+    if acc.get("held") == "fixed":
+        loose = [a.get("name") for a in res.get("assemblies") or [] if a.get("floating")]
+        rows.append(_row("assembly: held by mates", "fixed, none floating", loose or "none floating",
+                         "fail" if loose else "pass"))
+    elif acc.get("held", True):
         rows.append(_row("assembly: held by mates", True, res.get("held_ok"), "pass" if res.get("held_ok") else "fail"))
     n_err = len(res.get("mate_errors") or [])
     rows.append(_row("assembly: mate errors", acc.get("mate_errors", 0), n_err,
@@ -212,8 +239,8 @@ def judge_assembly(acc, res):
         if not isinstance(itf, dict):
             rows.append(_row("assembly: interference", "none beyond designed", "-", "not_checked"))
         else:
-            designed = {" / ".join(sorted(p.split(" / "))) for p in (acc["interference"] or {}).get("designed", [])}
-            bad = [r for r in itf.get("rows", []) if " / ".join(sorted(r["components"])) not in designed]
+            designed = designed_pairs((acc["interference"] or {}).get("designed"))
+            bad = [r for r in itf.get("rows", []) if pair_key(r["components"]) not in designed]
             rows.append(_row("assembly: interference", "none beyond designed",
                              "; ".join(f"{' / '.join(r['components'])} {r['mm3']} mm3" for r in bad) or "none",
                              "fail" if bad else "pass"))

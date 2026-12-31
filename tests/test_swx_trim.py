@@ -37,3 +37,13 @@ def test_hebrew_script_on_stdin_whatever_the_code_page(tmp_path):
         assert (tmp_path / "heb.py").read_text(encoding="utf-8") == src
     old = io.TextIOWrapper(io.BytesIO("\u05e2\u05de".encode("cp1255")), encoding="cp1255")
     assert swx.read_stdin(old) == "\u05e2\u05de"
+
+
+def test_whole_output_goes_where_claude_may_read_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(swx, "PANEL", str(tmp_path))
+    mine = tmp_path / "agent" / "agents" / "a1"
+    mine.mkdir(parents=True)
+    monkeypatch.chdir(mine)
+    assert swx.output_file() == str(mine / "last_run.txt")          # each agent its own
+    monkeypatch.chdir(tmp_path.parent)
+    assert swx.output_file() == str(tmp_path / "last_run.txt")

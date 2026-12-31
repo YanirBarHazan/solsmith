@@ -2,6 +2,7 @@
 
 Every release, newest first. Each page keeps the full notes, numbers and links.
 
+- [What's new (v2.9.4): answers shown once, drop files, paste pictures](2026-12-31-v2.9.4.md)
 - [What's new (v2.9.3): Hebrew scripts work, agents finish long jobs](2026-12-29-v2.9.3.md)
 - [What's new (v2.9.2): the `solsmith` command, a cleaner plugin](2026-12-19-v2.9.2.md)
 - [What's new (v2.7): Upgrade to Pro from the tab, no key, a faster first reply](2026-12-01-v2.7.md)

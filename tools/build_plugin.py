@@ -74,6 +74,14 @@ FUNCTION_STUBS = [
     return "not_in_plugin"
 ''',
     ),
+    (
+        os.path.join("scripts", "pro_license.py"),
+        "trial_open",
+        '''def trial_open(cfg: dict | None = None) -> bool:
+    """Plugin build: no trial offer here. Pro features do not run in the plugin yet, so 14 days would be wasted."""
+    return False
+''',
+    ),
 ]
 
 

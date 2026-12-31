@@ -4,6 +4,7 @@ Learned on a ~740-component steel frame structure in SolidWorks 2019. Read befor
 assembly with more than ~30 components, or any assembly the user will edit by hand.
 
 ## 1. Choose the placement method per level
+**The user chooses, before each assembly** (`dialogue.md` 0.5): the table is what to recommend, not what to do silently.
 
 | Level | Method | Why |
 |---|---|---|

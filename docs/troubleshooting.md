@@ -5,6 +5,9 @@ Start here, and if your problem isn't listed, look in the [full pitfalls list](.
 | Symptom | Cause | Fix |
 |---|---|---|
 | No Claude tab in SolidWorks | The tab watcher isn't running (it is not started by copying the skill) or an old one is still running | Run the installer again (README, Quick start), or `python "%USERPROFILE%\.claude\skills\solidworks-api\scripts\install_panel.py"`. `--check` shows what is missing. Then restart SolidWorks. |
+| The tab answers but never builds, or says it cannot run commands | Git for Windows is missing: Claude Code runs its commands through Git Bash | Click **Install now** in the tab, or install it from [git-scm.com/downloads/win](https://git-scm.com/downloads/win) (the default choices are fine), then write again. |
+| Signed in, but Claude refuses to work | A free Claude account: it does not include Claude Code | Use a paid Claude plan (Pro, Max, Ultra, Team, Enterprise). |
+| **14 days free** says the trial was already used | One trial per email and per PC | **Upgrade to Pro** in the same card, or message us if you never had one. |
 | The tab is still the old version after an update | The running tab keeps the old code in memory | The installer stops it; restart SolidWorks. |
 | `Operation unavailable` when connecting | SolidWorks isn't running, runs as administrator, or isn't registered yet | Start SolidWorks normally from the Start menu, wait until it has fully opened, and try again. |
 | `'str' object is not callable` | Late binding: the type libraries weren't loaded | Use `sw_common.connect()`. Don't connect with `win32com.client.Dispatch` yourself. |

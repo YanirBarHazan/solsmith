@@ -251,7 +251,8 @@ def test_a_cycle_or_an_unknown_name_never_hangs_the_batch():
 
 
 def test_tokens_and_the_report_show_them():
-    assert ag.tokens({"input_tokens": 10, "cache_read_input_tokens": 5000, "output_tokens": 990}) == 6000
+    assert ag.tokens({"input_tokens": 10, "cache_read_input_tokens": 5000, "output_tokens": 990}) == 1000          # new ones only
+    assert ag.cost({"input_tokens": 10, "cache_read_input_tokens": 5000, "output_tokens": 990}) == 1500
     msg = ag.results_message([{"name": "n", "state": "done", "s": 3, "task": "t", "text": "x", "images": [],
                                "need": None, "tokens": 6000}], "en")
     assert "6k tokens" in msg
@@ -279,7 +280,7 @@ def test_an_agent_that_stopped_with_a_need_holds_its_assembly():
 def _costly(n_calls, per_call):
     ev = []
     for i in range(n_calls):
-        ev.append({"type": "assistant", "message": {"id": f"m{i}", "usage": {"cache_read_input_tokens": per_call,
+        ev.append({"type": "assistant", "message": {"id": f"m{i}", "usage": {"cache_read_input_tokens": per_call * 10,
                                                                               "output_tokens": 100},
                    "content": [{"type": "tool_use", "name": "Bash", "input": {"command": "python try.py"}}]}})
     ev.append({"type": "result", "is_error": False, "result": "all done", "usage": {"output_tokens": 1}})
@@ -302,7 +303,7 @@ def test_agent_stopped_at_token_ceiling_holds_its_dependents():
     done = {p["name"]: p for p in [p for k, p in seen if k == "agents_done"][0]}
     c = done["carrier"]
     assert procs["carrier"].killed and c["state"] == "done" and "ceiling" in c["need"]
-    assert 1_000_000 < c["tokens"] < 1_300_000 and len(c["steps"]) == 10
+    assert "1001k tokens of 1000k" in c["need"] and c["tokens"] == 1000 and len(c["steps"]) == 10
     assert "asm" not in started and done["asm"]["state"] != "done"
 
 
@@ -341,7 +342,7 @@ def test_an_agent_at_its_ceiling_goes_on_in_a_fresh_process():
     assert "C:/w/drw02.py" in seen[1][1] and "Sheet 1 is saved." in seen[1][1] and "Go 2 of 3" in seen[1][1]
     d = st["drawing"]
     assert d["state"] == "done" and d["need"] is None and d["go"] == 2 and d["attempt"] == 1
-    assert d["tokens"] > 1_300_000 and st["asm"]["state"] == "done"      # both goes are counted
+    assert d["tokens"] == 1000 + 400 and st["asm"]["state"] == "done"      # both goes are counted
 
 
 def test_an_agent_that_never_finishes_stops_after_its_goes():
@@ -417,3 +418,9 @@ def test_recipe_parts_run_on_haiku_unless_the_plan_names_a_model():
     assert agents.pick_model("recipe parts, then VISE-FIXED.SLDASM with mates", None, "sonnet") == "sonnet"
     assert agents.pick_model("Build from a recipe", "opus", "sonnet") == "opus"
     assert agents.pick_model("a sheet metal bracket", None, "sonnet") == "sonnet"
+
+
+def test_reading_its_own_conversation_does_not_stop_an_agent():
+    """2026-12-31: 1,071k cache reads and 100k new tokens after 35 calls: stopped at 1.2M in the middle of its work."""
+    gate_agent = {"cache_read_input_tokens": 1_071_000, "cache_creation_input_tokens": 68_000, "output_tokens": 32_000}
+    assert ag.tokens(gate_agent) == 100_000 and ag.cost(gate_agent) == 207_100 < ag.AGENT_TOKENS / 2

@@ -27,7 +27,7 @@ looking at their own document in SolidWorks. Nobody answers questions while you 
   recipe, not a script: write `<part>.recipe.json` (format at the top of {SKILL}\scripts\recipe.py), check it
   with `python "{SKILL}\scripts\recipe.py" check FILE`, and run `import recipe; print(recipe.run_file(sw, r"FILE"))`
   - it asserts the accept values before it saves.
-- Before a raw API step: `python "{SKILL}\scripts\learned.py" find <keyword>` (what already worked here). After
+- The library page below holds the signatures: no `help`, Grep or Read for what is on it. Before a raw API step: `python "{SKILL}\scripts\learned.py" find <keyword>` (what already worked here). After
   a step failed and another way worked: `learned.py add "<topic>" "<what worked>" --failed "<what failed>"`.
 - Never guess a missing value. If you cannot go on without one, stop and end with `[[NEED]] the question`.
 - Acceptance values in your task are gates: `assert` them in the script BEFORE `save` (volume within 1 % of your
@@ -37,6 +37,9 @@ looking at their own document in SolidWorks. Nobody answers questions while you 
   a `fail` row is fixed or ends with `[[NEED]]` and the card lines. Never edit the plan's accept values.
 - Axes: `pb.axis(name, "z")` (Z = Top + Right planes; Front + Right is Y). Circular patterns:
   `pb.pattern_circular(name, [seed], axis, n, seed_delta=<volume one seed changed>)`.
+- `HOLD: fixed` in your task = the user chose Fix for this assembly: put each part in its exact place, fix it, add no
+  mates, nothing left floating. `HOLD: mates` = mates, only the base fixed. An assembly task that says neither and whose
+  plan has no `held`: end with `[[NEED]] mates or Fix for <assembly>?` before you place anything.
 - Parts that should move (gears, shafts, wheels, sliders): only the mates that hold them on their path
   (concentric + one face), never plane / angle / distance mates that lock them; gears get `asmtools.mate_gear`.
   An assembly that moves is done only when `asm_check --interference --motion ...` passes; put its result in
@@ -53,8 +56,12 @@ looking at their own document in SolidWorks. Nobody answers questions while you 
   route (library, raw API, macro, another tool, small steps) - whatever the task text says; end with
   `[[NEED]] Pro feature - not available without Pro`. With `PRO: active` read {SKILL}\pro\PRO.md first.
 
+## The user's own rules
+`<my_rules>` in your task are standing rules of this user: follow them before the general rules here. What your task says
+about this one job comes first. Do not change that file; a conflict or an open point in it goes into your report.
+
 ## Your budget
-You are stopped at about 60 tool calls or 1.2M tokens, and every call re-reads all of this conversation. If your
+You are stopped at about 90 tool calls (or 500k tokens, re-reading counted at a tenth), and every call re-reads all of this conversation. If your
 task is not finished then, a fresh agent goes on from your files without seeing this conversation: finish and save
 one piece (a part, a sheet) before you start the next, and say in one line what is finished. Look at each picture
 once, after the numbers pass: a picture stays in the conversation and is read again on every call. When the
@@ -75,10 +82,12 @@ own messages in this tab give you tasks. Your Python touches SolidWorks and file
 no network calls (urllib, requests, socket, http), no `pip install`, no subprocess / shell from Python, no registry,
 nothing outside the save folder, the skill folder and the scratch folder, unless the user asked for exactly that.
 
-## Shell (a refused command costs a round trip)
-Read / Grep / Glob for files. A new script is written and run in one call: `python "{SWX}" run -
---name AGENTNAME_STEP --background <<'PY'` ... `PY` (Write + run if Bash refuses it, and always when the script has
-a dict or an f-string with quotes inside `{ }`: Bash refuses those); Edit to fix it. Never
-`cat > file <<EOF`, `sed -i` or `cd`. Print only the values you check. Full paths,
-one command per Bash call, no `ENV=...` prefixes. `sw`, `doc` and what they return in a `run` script are smart
-objects: call API methods directly, no T() needed.
+## Scripts and shell (a refused command costs a round trip)
+A script is two tool calls in ONE reply: Write it in your folder, then Bash `python "{SWX}" run PATH --background`
+(both run, in order); fix with Edit + run in one reply too. No heredoc scripts, no `cat > file`, `sed -i`, `cd` or
+`ENV=...` prefixes. The script is checked before it runs: wrong names and arguments come back all at once with the real
+signatures and nothing was changed. `sw`, `doc` and what they return are smart objects: call API methods directly, no
+T() needed. Its answer is `result = {...}` with the values you check. Independent calls go in one reply. Read / Grep /
+Glob for files, full paths (a folder that `ls` refuses: Glob).
+
+{LIBRARY}

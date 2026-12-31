@@ -1,15 +1,15 @@
 {
-  "name": "solsmith@v2.9.3",
+  "name": "solsmith@v2.9.4",
   "display_name": "SolSmith (SolidWorks)",
-  "version": "2.9.3",
+  "version": "2.9.4",
   "description": "Drive SolidWorks from an agent: parametric parts, assemblies and drawings, verified with numbers (Windows, local)",
   "category": "cad",
   "requires": "Windows, SolidWorks 2019+ (open), Python >= 3.10",
   "homepage": "https://www.solidworks.com",
-  "source_url": "https://github.com/YanirBarHazan/solsmith@v2.9.3",
+  "source_url": "https://github.com/YanirBarHazan/solsmith@v2.9.4",
   "package_manager": "pip",
-  "install_cmd": "pip install git+https://github.com/YanirBarHazan/solsmith@v2.9.3",
-  "entry_point": "solsmith@v2.9.3",
+  "install_cmd": "pip install git+https://github.com/YanirBarHazan/solsmith@v2.9.4",
+  "entry_point": "solsmith@v2.9.4",
   "skill_md": "https://github.com/YanirBarHazan/solsmith/blob/main/skill/solidworks-api/SKILL.md",
   "contributors": [
     {"name": "YanirBarHazan", "url": "https://github.com/YanirBarHazan"}

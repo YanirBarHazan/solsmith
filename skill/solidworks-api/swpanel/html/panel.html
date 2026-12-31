@@ -80,6 +80,8 @@
          padding: 7px 9px; border-radius: 10px; border: 1px solid #2c313b; background: #1a1d24; color: #e8ebf0;
          cursor: pointer; font-size: 12px; }
   .stc:hover { border-color: #4d7cff; }
+  /* nobody has written here yet: one part from nothing, no open file needed */
+  #firstpart { display: block; width: 100%; height: auto; margin: 0 0 12px 0; border-color: #4d7cff; background: #161d30; }
   #show { display: none; margin: 0 0 9px 0; padding: 9px 11px 11px; border: 1px solid #4d7cff; border-radius: 10px; background: #1a1d24; }
   #show .oh { font-size: 12px; font-weight: 600; color: #e8ebf0; margin: 3px 0 5px; }
   #show .od { font-size: 11px; line-height: 1.4; color: #a1a9b6; margin: 5px 0 9px; }
@@ -162,22 +164,31 @@
   /* working: one card with the steps in plain words, a step count, a clock and Stop. No scanning bar. */
   #busy { display: none; margin: 0 12px 8px 12px; border: 1px solid #2c313b; border-radius: 10px; background: #1a1d24;
           flex: none; }
-  #bhead { display: flex; align-items: center; padding: 9px 11px; }
-  #bhead .bt { flex: 1; font-weight: 600; }
-  #bhead .bn { font-size: 11px; color: #a1a9b6; margin-left: 10px; }
-  #elapsed { font: 12px Consolas, monospace; color: #a1a9b6; margin-left: 8px; }
-  #bstop { font-size: 12px; padding: 2px 10px; border-radius: 6px; border: 1px solid #2c313b; background: transparent;
+  /* one .run per message at work, one .run.wait per message that waits for another */
+  #runs { max-height: 300px; overflow-y: auto; }
+  .run { border-top: 1px solid #2c313b; }
+  .run:first-child { border-top: 0; }
+  .rh { display: flex; align-items: center; padding: 8px 11px; }
+  .rh .bt { flex: 1; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rh .bn { font-size: 11px; color: #a1a9b6; margin-left: 10px; white-space: nowrap; }
+  .run.wait .bt { font-weight: 400; color: #a1a9b6; }
+  .clock { font: 12px Consolas, monospace; color: #a1a9b6; margin-left: 8px; }
+  .rstop { font-size: 12px; padding: 2px 10px; border-radius: 6px; border: 1px solid #2c313b; background: transparent;
            color: #e8ebf0; cursor: pointer; }
-  #bstop:hover { border-color: #ff8a8f; color: #ff9a9f; }
+  .rstop:hover { border-color: #ff8a8f; color: #ff9a9f; }
   .spin { display: inline-block; width: 9px; height: 9px; border: 2px solid #4d7cff; border-left-color: transparent;
           border-radius: 50%; animation: rot .9s linear infinite; vertical-align: -1px; }
-  #bhead .spin { margin-left: 8px; }
+  .rh .spin { margin-left: 8px; flex: none; }
+  .nt { margin-top: 5px; font-size: 11px; color: #a1a9b6; }
+  .nt a { color: #7ea0ff; cursor: pointer; text-decoration: underline; margin: 0 6px; }
+  .rstop + .rstop { margin: 0 6px 0 0; }
+  .who .dt { display: inline-block; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+             vertical-align: bottom; font-size: 11px; color: #a1a9b6; margin: 0 5px; }
   @keyframes rot { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
   /* live lines: the document of this request, what runs in SolidWorks now, last reply, tokens */
-  #live { border-top: 1px solid #2c313b; padding: 5px 11px; font-size: 11.5px; color: #a1a9b6; line-height: 1.5; }
-  #live:empty { display: none; }
-  #steps { border-top: 1px solid #2c313b; padding: 6px 11px 4px 11px; }
-  #steps:empty { display: none; }
+  /* no :empty rules here: the IE engine does not look again when Python fills the element */
+  .live { padding: 0 11px; font-size: 11.5px; color: #a1a9b6; line-height: 1.5; }
+  .steps { padding: 0 11px 5px 11px; }
   .st { font-size: 12px; color: #a1a9b6; padding: 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .st .ico { display: inline-block; width: 15px; height: 15px; line-height: 13px; text-align: center; margin-left: 7px;
              border-radius: 50%; border: 1px solid #2c313b; font-size: 9px; box-sizing: border-box; vertical-align: 0; }
@@ -243,6 +254,23 @@
   /* input */
   #bottom { padding: 8px 10px 6px 10px; border-top: 1px solid #2c313b; background: #0e1014; flex: none; }
   #att { font-size: 11px; color: #f0b429; padding: 0 4px 4px 4px; }
+  .atc { display: inline-block; max-width: 170px; margin: 0 3px 3px 3px; padding: 2px 5px; background: #22262e;
+         border: 1px solid #2c313b; border-radius: 6px; color: #e8ebf0; white-space: nowrap; vertical-align: middle; }
+  .atc img { height: 22px; max-width: 40px; vertical-align: middle; margin: 0 3px; }
+  .atc b { display: inline-block; max-width: 90px; overflow: hidden; text-overflow: ellipsis; font-weight: 400;
+           vertical-align: middle; direction: ltr; }
+  .atc a { cursor: pointer; color: #a1a9b6; padding: 0 3px; font-size: 14px; vertical-align: middle; }
+  .atc a:hover { color: #ff8a8f; }
+  .more { display: inline-block; margin-top: 6px; font-size: 11px; color: #7a8291; cursor: pointer;
+          text-decoration: underline; }
+  .more:hover { color: #a1a9b6; }
+  .moreb { margin-top: 4px; padding: 6px 8px; font-size: 11px; line-height: 1.45; color: #a1a9b6;
+           background: #14171d; border-radius: 6px; word-wrap: break-word; }
+  .moreb div { text-align: left; }
+  .moreb .moreh { text-align: inherit; color: #7a8291; margin-bottom: 3px; }
+  #drop { display: none; position: fixed; top: 6px; left: 6px; right: 6px; bottom: 6px; z-index: 9; text-align: center;
+          background: #1a1d24; opacity: 0.94; border: 2px dashed #4d7cff; border-radius: 10px; color: #e8ebf0;
+          font-size: 15px; padding-top: 45%; }
   #pill { display: flex; align-items: flex-end; border: 1px solid #2c313b; border-radius: 10px; padding: 4px;
           background: #1a1d24; }
   #pill.focus { border-color: #4d7cff; }
@@ -273,8 +301,9 @@
   body.ltr .card button { margin-left: 0; margin-right: 6px; }
   body.ltr .chip { margin-left: 0; margin-right: 4px; }
   body.ltr .st .ico { margin-left: 0; margin-right: 7px; }
-  body.ltr #bhead .spin { margin-left: 0; margin-right: 8px; }
-  body.ltr #bhead .bn, body.ltr #elapsed { margin-left: 0; margin-right: 8px; }
+  body.ltr .rstop + .rstop { margin: 0 0 0 6px; }
+  body.ltr .rh .spin { margin-left: 0; margin-right: 8px; }
+  body.ltr .rh .bn, body.ltr .clock { margin-left: 0; margin-right: 8px; }
   body.ltr .tracerow, body.ltr .trace-list { margin-right: 0; margin-left: 32px; }
   body.ltr .acts { float: right; }
   body.ltr .trace:before { margin-left: 0; margin-right: 5px; }
@@ -291,23 +320,86 @@
   .stc.even { margin-left: 0; } body.ltr .stc.even { margin-right: 0; }
 </style>
 <script>
-  function act(a) { document.getElementById('flag').value = a; }
-  function keyd(e) { e = e || window.event; if (e.keyCode == 13 && !e.shiftKey) { act('send'); return false; } }
+  // queued, one per line: Python reads them every 0.15 s, and a second click must not replace the first one
+  function act(a) {
+    var f = document.getElementById('flag'), v = f.value;
+    if (a == 'send' && (upq.length || upnow)) { sendAfter = true; return; }     // the dropped file first
+    if (v && v.split('\n').pop() == a) { return; }
+    f.value = v ? v + '\n' + a : a;
+  }
+  // dropped files: read in pieces and handed to Python through #up; Python empties it when it has the piece
+  var upq = [], upnow = null, sendAfter = false, upid = 0, UPSIZE = 1572864, UPMAX = 200 * 1024 * 1024;
+  function hasFiles(e) {
+    var t = e.dataTransfer && e.dataTransfer.types, i;
+    for (i = 0; t && i < t.length; i++) { if (t[i] == 'Files') { return true; } }
+    return false;
+  }
+  function dropShow(on) { document.getElementById('drop').style.display = on ? 'block' : 'none'; }
+  function dragOver(e) {
+    if (!hasFiles(e)) { return; }
+    e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; dropShow(true);
+  }
+  function dragOut(e) { if (e.target && e.target.id == 'drop') { dropShow(false); } }
+  function dropped(e) {
+    var fs, i;
+    dropShow(false);
+    if (!hasFiles(e)) { return; }
+    e.preventDefault();                   // without it the page would open the file instead of itself
+    fs = e.dataTransfer.files;
+    for (i = 0; i < fs.length; i++) {
+      if (fs[i].size > UPMAX) { act('uperr:' + fs[i].name); } else { upq.push(fs[i]); }
+    }
+    upNext();
+  }
+  function upNext() {
+    if (upnow) { return; }
+    if (!upq.length) { if (sendAfter) { sendAfter = false; act('send'); } return; }
+    upnow = { f: upq.shift(), off: 0, id: ++upid };
+    upPiece();
+  }
+  function upPiece() {
+    var u = upnow, r = new FileReader(), end = Math.min(u.off + UPSIZE, u.f.size);
+    r.onload = function () {
+      var d = String(r.result), i = d.indexOf(',');
+      document.getElementById('up').value = [u.id, encodeURIComponent(u.f.name), u.off, u.f.size,
+                                             i < 0 ? '' : d.substring(i + 1)].join('|');
+      u.off = end;
+      act('up'); upWait();
+    };
+    r.onerror = function () { act('uperr:' + u.f.name); upnow = null; upNext(); };
+    try { r.readAsDataURL(u.f.slice(u.off, end)); } catch (x) { r.onerror(); }
+  }
+  function upWait() {
+    if (document.getElementById('up').value) { setTimeout(upWait, 10); return; }
+    if (upnow.off < upnow.f.size) { upPiece(); } else { upnow = null; upNext(); }
+  }
+  function keyd(e) {
+    e = e || window.event;
+    if ((e.ctrlKey && !e.altKey && e.keyCode == 86) || (e.shiftKey && e.keyCode == 45)) { act('paste'); }  // text: the page's own paste
+    if (e.keyCode == 13 && !e.shiftKey) { act('send'); return false; }
+  }
   function foc(on) { document.getElementById('pill').className = on ? 'focus' : ''; }
   // quick prompts: fill the box (the user can edit before sending)
   function ask(t) { var r = document.getElementById('req'); r.value = t; r.focus(); }
+  // a starter that needs Pro: fill the box, and let Python show the offer when Pro is not on here
+  function askStart(i) { var s = L[cur].starters[i]; ask(s[2]); if (s[3]) { act('pro_hint'); } }
+  // the n-th Pro starter (buttons under "Pro is on"; names: Bridge.PRO_STARTS)
+  function askPro(n) { var s = L[cur].starters, i; for (i = 0; i < s.length; i++) { if (s[i][3] && n-- === 0) { ask(s[i][2]); return; } } }
 
   // Two languages. Python keeps the same choice in settings.json ("lang") and opens the page as panel.html#he / #en
   // (plus "-intro" until the short tour was seen once). Keys here = the static labels; swpanel_taskpane.py TXT holds
   // the lines Python writes into the chat. Keep the two blocks with the same keys (tests/test_panel_text.py).
   var L = {
-    he: { dir: 'rtl', title: 'סולסמית\'', folder: 'תיקיית שמירה', newchat: 'שיחה חדשה', file: 'צרף קובץ',
+    he: { dir: 'rtl', title: 'סולסמית\'', folder: 'תיקיית שמירה', newchat: 'שיחה חדשה', file: 'צרף קובץ', paste: 'הדבק תמונה או קובץ', drop: 'שחרר כאן כדי לצרף',
+          first: ['בנה לי חלק לדוגמה', 'אוגן מאלומיניום, מאפס. בלחיצה הבקשה נכתבת למטה, ואז שולחים',
+                  'בנה חלק חדש לדוגמה: אוגן עגול מאלומיניום 6061, קוטר 100 מ"מ, עובי 12 מ"מ, קדח מרכזי 40 מ"מ, שישה חורים עוברים 9 מ"מ על קוטר 75 מ"מ, פאזה 1 מ"מ בשפה. אימות מהיר, בלי דוח. אלה כל הנתונים, אין צורך בשאלות פתיחה. בסוף הראה לי את המספרים שנמדדו.'],
+          mpro: 'מנוי Pro וניסיון חינם',
           menu: 'עוד', pro: 'פרו', privacy: 'פרטיות ואבטחה', hist: 'שיחות קודמות', recent: 'שיחות אחרונות', logout: 'התנתק מ-Claude',
           closetab: 'סגור את הלשונית',
           coh: 'סולסמית\' מותאם לחברה שלכם', cot: 'כללי הסדנה שלכם, תבניות, שרטוטים ורשימות חלקים בפורמט שלכם. נשמח לבנות.',
-          quote: 'בקשת הצעת מחיר', linkedin: 'יניר בלינקדאין', working: 'עובד על הבקשה', dirnow: 'שומר ב:', stepn: 'צעד ', bstop: 'עצור',
-          bnote: 'אפשר להמשיך לעבוד בסולידוורקס. החלונית לא תקפוץ קדימה; אם אצטרך תשובה, היא תחכה כאן.',
-          stop: 'עצור', send: 'שלח', ph: 'מה לעשות בקובץ הזה?',
+          quote: 'בקשת הצעת מחיר', linkedin: 'יניר בלינקדאין', dirnow: 'שומר ב:',
+          bnote: 'אפשר להמשיך לעבוד, ולשלוח הודעה על קובץ אחר בינתיים. החלונית לא תקפוץ קדימה; אם אצטרך תשובה, היא תחכה כאן.',
+          stop: 'עצור הכול', send: 'שלח', ph: 'מה לעשות בקובץ הזה?',
           foot: 'גם מהנדס טוב טועה לפעמים. בדוק מידות קריטיות מול השרטוט.',
           wh: 'שלום, אני סולסמית\'.', ws: 'אני עובד בתוך הקובץ הפתוח שלך, ומחכה ברקע עד שתפנה אליי.',
           tour: 'סיור קצר: מה אני יודע לעשות', later: 'אחר כך', close: 'סגור',
@@ -336,13 +428,16 @@
           chips: [['בדיקת ייצור', 'בדוק את החלק לייצור: באיזו שיטה הכי נכון לייצר אותו ומה כדאי לשנות'],
                   ['ייעול ועלות', 'איך להוזיל או לפשט את החלק / ההרכבה בלי לפגוע בתפקוד?'],
                   ['הסבר מודל', 'הסבר לי את המודל: מה מניע מה ואיך משנים אותו']] },
-    en: { dir: 'ltr', title: 'SolSmith', folder: 'Save folder', newchat: 'New chat', file: 'Attach file',
+    en: { dir: 'ltr', title: 'SolSmith', folder: 'Save folder', newchat: 'New chat', file: 'Attach file', paste: 'Paste picture or file', drop: 'Drop here to attach',
+          first: ['Build me a sample part', 'An aluminium flange, from nothing. A click writes the request below, then send it',
+                  'Build a new sample part: a round flange in 6061 aluminium, diameter 100 mm, thickness 12 mm, centre bore 40 mm, six 9 mm through holes on a 75 mm bolt circle, 1 mm chamfer on the rim. Quick verification, no report. These are all the values, no start questions needed. At the end show me the measured numbers.'],
+          mpro: 'Pro and the free trial',
           menu: 'More', pro: 'Pro', privacy: 'Privacy & security', hist: 'Previous chats', recent: 'Recent chats', logout: 'Sign out of Claude',
           closetab: 'Close the tab',
           coh: 'SolSmith tailored to your company', cot: 'Your shop rules, templates, drawings and parts lists in your format. We build it for you.',
-          quote: 'Ask for a quote', linkedin: 'Yanir on LinkedIn', working: 'Working on it', dirnow: 'Saving to:', stepn: 'Step ', bstop: 'Stop',
-          bnote: 'Keep working in SolidWorks. This pane will not jump forward; if I need an answer, it waits here.',
-          stop: 'Stop', send: 'Send', ph: 'What should I do in this file?',
+          quote: 'Ask for a quote', linkedin: 'Yanir on LinkedIn', dirnow: 'Saving to:',
+          bnote: 'Keep working, or send a message about another file meanwhile. This pane will not jump forward; if I need an answer, it waits here.',
+          stop: 'Stop all', send: 'Send', ph: 'What should I do in this file?',
           foot: 'Good engineers make mistakes too. Check critical dimensions against the drawing.',
           wh: 'Hi, I am SolSmith.', ws: 'I work inside the file you have open, and wait in the background until you need me.',
           tour: 'Quick tour: what I can do', later: 'Later', close: 'Close',
@@ -372,7 +467,7 @@
                   ['Cost & simplify', 'How can this part / assembly be made cheaper or simpler without hurting its function?'],
                   ['Explain model', 'Explain this model: what drives what and how to change it']] }
   };
-  var cur = 'he', intro = false, slide = -1, stimer = null, t0 = 0, wasBusy = false;
+  var cur = 'he', intro = false, slide = -1, stimer = null;
   function byId(i) { return document.getElementById(i); }
   function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
   function setLang(l) {
@@ -389,9 +484,10 @@
     byId('blinked').innerText = t.linkedin;
     byId('m_logout').innerText = t.logout; byId('m_close').innerText = t.closetab;
     byId('m_folder').innerText = t.folder; byId('m_new').innerText = t.newchat; byId('m_file').innerText = t.file;
-    byId('m_privacy').innerText = t.privacy;
-    byId('wk').innerText = t.working; byId('mdirk').innerText = t.dirnow;
-    byId('bstop').innerText = t.bstop; byId('bnote').innerText = t.bnote;
+    byId('m_paste').innerText = t.paste; byId('drop').innerText = t.drop;
+    byId('m_privacy').innerText = t.privacy; byId('m_pro').innerText = t.mpro;
+    byId('mdirk').innerText = t.dirnow;
+    byId('bnote').innerText = t.bnote;
     byId('stop').title = t.stop; byId('send').title = t.send;
     byId('req').placeholder = t.ph;
     byId('foot').innerText = t.foot;
@@ -401,11 +497,12 @@
     for (i = 0; i < t.trust.length; i++) { c += '<div class="tl">' + esc(t.trust[i]) + '</div>'; }
     byId('trl').innerHTML = c; c = '';
     for (i = 0; i < t.starters.length; i++) {
-      c += '<button class="stc' + (i % 2 ? ' even' : '') + '" onclick="' + (t.starters[i][4] || 'ask(L[cur].starters[' + i + '][2])') + '"><b>' + esc(t.starters[i][0]) +
+      c += '<button class="stc' + (i % 2 ? ' even' : '') + '" onclick="' + (t.starters[i][4] || 'askStart(' + i + ')') + '"><b>' + esc(t.starters[i][0]) +
            (t.starters[i][3] ? '<span class="protag">' + t.pro + '</span>' : '') + '</b><span>' + esc(t.starters[i][1]) +
            '</span></button>';
     }
     byId('starters').innerHTML = c; c = '';
+    byId('firstpart').innerHTML = '<b>' + esc(t.first[0]) + '</b><span>' + esc(t.first[1]) + '</span>';
     drawShow();
     for (i = 0; i < t.chips.length; i++) {
       c += '<span class="chip" onclick="ask(L[cur].chips[' + i + '][1])">' + t.chips[i][0] + '</span>';
@@ -467,28 +564,28 @@
   }
 
   // The first screen shows while the conversation has no request of yours yet (a new chat brings it back).
-  // The working card counts the steps Python writes into #steps and keeps its own clock.
+  // Python draws a card per running message; its clock runs here (data-s = seconds when the card was drawn).
   function tick() {
-    var chat = byId('chat'), w = byId('welcome'), b = byId('busy'), busy = b.style.display == 'block', s, n;
+    var chat = byId('chat'), w = byId('welcome'), c = byId('runs').getElementsByClassName('clock'), i, s;
     var fresh = !chat.getElementsByClassName('me').length;
     if ((w.style.display == 'block') != fresh) {
       w.style.display = fresh ? 'block' : 'none';
       document.body.className = L[cur].dir + (fresh ? ' fresh' : '');
     }
-    if (busy && !wasBusy) { t0 = new Date().getTime(); }
-    wasBusy = busy;
-    if (busy) {
-      s = Math.floor((new Date().getTime() - t0) / 1000);
-      byId('elapsed').innerText = Math.floor(s / 60) + ':' + (s % 60 < 10 ? '0' : '') + (s % 60);
-      n = byId('steps').getElementsByClassName('st').length - byId('steps').getElementsByClassName('more').length;
-      byId('bn').innerText = n > 0 ? L[cur].stepn + n : '';
+    for (i = 0; i < c.length; i++) {
+      if (!c[i].t0) { c[i].t0 = new Date().getTime() - 1000 * Number(c[i].getAttribute('data-s')); }
+      s = Math.floor((new Date().getTime() - c[i].t0) / 1000);
+      c[i].innerText = Math.floor(s / 60) + ':' + (s % 60 < 10 ? '0' : '') + (s % 60);
     }
   }
   // copy the last reply (IE11: window.clipboardData; elsewhere the async clipboard)
   function copyLast() {
     var m = byId('chat').getElementsByClassName('ai'), t;
     if (!m.length) { return; }
-    t = m[m.length - 1].getElementsByClassName('msg')[0].innerText;
+    t = m[m.length - 1].getElementsByClassName('msg')[0].cloneNode(true);
+    m = t.querySelectorAll('.more, .moreb');            // IE's innerText holds hidden text too
+    for (var i = 0; i < m.length; i++) { m[i].parentNode.removeChild(m[i]); }
+    t = t.innerText;
     if (window.clipboardData) { window.clipboardData.setData('Text', t); }
     else if (navigator.clipboard) { navigator.clipboard.writeText(t); }
   }
@@ -506,7 +603,10 @@
     byId('tour').style.display = intro ? 'block' : 'none';
     setLang(h[0]);
   }
-  window.onload = function () { fromHash(); tick(); setInterval(tick, 500); };
+  window.onload = function () {
+    document.addEventListener('dragenter', dragOver); document.addEventListener('dragover', dragOver);
+    document.addEventListener('dragleave', dragOut); document.addEventListener('drop', dropped);
+    fromHash(); tick(); setInterval(tick, 500); };
   window.onhashchange = fromHash;
 </script>
 </head>
@@ -523,8 +623,10 @@
   <div id="menu">
     <div id="m_folder" onclick="mact('folder')">תיקיית שמירה</div>
     <div id="m_file" onclick="mact('file')">צרף קובץ</div>
+    <div id="m_paste" onclick="mact('paste_menu')">הדבק תמונה או קובץ</div>
     <div id="m_new" onclick="mact('new')">שיחה חדשה</div>
     <div id="m_agents" onclick="mact('agents_max')">סוכנים במקביל: 3</div>
+    <div id="m_pro" onclick="mact('pro_menu')">מנוי Pro וניסיון חינם</div>
     <div id="m_privacy" onclick="mact('privacy')">פרטיות ואבטחה</div>
     <div id="m_hist" onclick="mact('history')">שיחות קודמות</div>
     <div id="m_logout" onclick="mact('logout')">התנתק מ-Claude</div>
@@ -536,6 +638,7 @@
 <div id="welcome">
   <div class="w-h" id="wh">שלום, אני סולסמית'.</div>
   <div class="w-s" id="ws">אני עובד בתוך הקובץ הפתוח שלך, ומחכה ברקע עד שתפנה אליי.</div>
+  <button class="stc" id="firstpart" onclick="ask(L[cur].first[2])"></button>
   <div id="tour">
     <svg id="tart" class="art" width="220" height="90" viewBox="0 0 220 90" aria-hidden="true"><g fill="none" stroke="#7a8291" stroke-width="1.2"><path d="M20 66 L100 30 L200 48 L120 84 Z"></path><path d="M20 66 L20 50 L100 14 L100 30"></path><path d="M100 14 L200 32 L200 48"></path><ellipse cx="110" cy="52" rx="16" ry="7"></ellipse><ellipse cx="152" cy="60" rx="9" ry="4"></ellipse></g></svg>
     <button id="tplay" onclick="playTour()" title="&#9654;">&#9654;</button>
@@ -558,11 +661,8 @@
 </div>
 <div id="chat"></div>
 <div id="busy">
-  <div id="bhead"><span class="spin"></span><span class="bt" id="wk">עובד על הבקשה</span><span class="bn" id="bn"></span>
-    <span id="elapsed">0:00</span><button id="bstop" onclick="act('stop')">עצור</button></div>
-  <div id="live"></div>
-  <div id="steps"></div>
-  <div id="bnote">אפשר להמשיך לעבוד בסולידוורקס. החלונית לא תקפוץ קדימה; אם אצטרך תשובה, היא תחכה כאן.</div>
+  <div id="runs"></div>
+  <div id="bnote">אפשר להמשיך לעבוד, ולשלוח הודעה על קובץ אחר בינתיים. החלונית לא תקפוץ קדימה; אם אצטרך תשובה, היא תחכה כאן.</div>
 </div>
 <div id="bottom">
   <div id="att"></div>
@@ -570,12 +670,14 @@
     <button class="cbtn" id="plus" onclick="act('file')" title="צרף קובץ"><i class="ic">&#xE723;</i></button>
     <textarea id="req" onkeydown="return keyd(event)" onfocus="foc(1)" onblur="foc(0)"
               placeholder="מה לעשות בקובץ הזה?"></textarea>
-    <button class="cbtn" id="stop" onclick="act('stop')" title="עצור"><i class="ic">&#xE71A;</i></button>
+    <button class="cbtn" id="stop" onclick="act('stop')" title="עצור הכול"><i class="ic">&#xE71A;</i></button>
     <button class="cbtn" id="send" onclick="act('send')" title="שלח"><i class="ic">&#xE725;</i></button>
   </div>
   <div id="chips"></div>
   <div id="foot">גם מהנדס טוב טועה לפעמים. בדוק מידות קריטיות מול השרטוט.</div>
 </div>
+<div id="drop">שחרר כאן כדי לצרף</div>
 <input type="hidden" id="flag" value="">
+<input type="hidden" id="up" value="">
 </body>
 </html>
