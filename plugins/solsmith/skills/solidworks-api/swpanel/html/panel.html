@@ -152,22 +152,28 @@
   /* working: one card with the steps in plain words, a step count, a clock and Stop. No scanning bar. */
   #busy { display: none; margin: 0 12px 8px 12px; border: 1px solid #2c313b; border-radius: 10px; background: #1a1d24;
           flex: none; }
-  #bhead { display: flex; align-items: center; padding: 9px 11px; }
-  #bhead .bt { flex: 1; font-weight: 600; }
-  #bhead .bn { font-size: 11px; color: #a1a9b6; margin-left: 10px; }
-  #elapsed { font: 12px Consolas, monospace; color: #a1a9b6; margin-left: 8px; }
-  #bstop { font-size: 12px; padding: 2px 10px; border-radius: 6px; border: 1px solid #2c313b; background: transparent;
+  /* one .run per message at work, one .run.wait per message that waits for another */
+  #runs { max-height: 300px; overflow-y: auto; }
+  .run { border-top: 1px solid #2c313b; }
+  .run:first-child { border-top: 0; }
+  .rh { display: flex; align-items: center; padding: 8px 11px; }
+  .rh .bt { flex: 1; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rh .bn { font-size: 11px; color: #a1a9b6; margin-left: 10px; white-space: nowrap; }
+  .run.wait .bt { font-weight: 400; color: #a1a9b6; }
+  .clock { font: 12px Consolas, monospace; color: #a1a9b6; margin-left: 8px; }
+  .rstop { font-size: 12px; padding: 2px 10px; border-radius: 6px; border: 1px solid #2c313b; background: transparent;
            color: #e8ebf0; cursor: pointer; }
-  #bstop:hover { border-color: #ff8a8f; color: #ff9a9f; }
+  .rstop:hover { border-color: #ff8a8f; color: #ff9a9f; }
   .spin { display: inline-block; width: 9px; height: 9px; border: 2px solid #4d7cff; border-left-color: transparent;
           border-radius: 50%; animation: rot .9s linear infinite; vertical-align: -1px; }
-  #bhead .spin { margin-left: 8px; }
+  .rh .spin { margin-left: 8px; flex: none; }
+  .who .dt { display: inline-block; max-width: 170px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+             vertical-align: bottom; font-size: 11px; color: #a1a9b6; margin: 0 5px; }
   @keyframes rot { 0% { transform: rotate(0deg); } 100% { transform: rotate(360deg); } }
   /* live lines: the document of this request, what runs in SolidWorks now, last reply, tokens */
-  #live { border-top: 1px solid #2c313b; padding: 5px 11px; font-size: 11.5px; color: #a1a9b6; line-height: 1.5; }
-  #live:empty { display: none; }
-  #steps { border-top: 1px solid #2c313b; padding: 6px 11px 4px 11px; }
-  #steps:empty { display: none; }
+  /* no :empty rules here: the IE engine does not look again when Python fills the element */
+  .live { padding: 0 11px; font-size: 11.5px; color: #a1a9b6; line-height: 1.5; }
+  .steps { padding: 0 11px 5px 11px; }
   .st { font-size: 12px; color: #a1a9b6; padding: 2px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .st .ico { display: inline-block; width: 15px; height: 15px; line-height: 13px; text-align: center; margin-left: 7px;
              border-radius: 50%; border: 1px solid #2c313b; font-size: 9px; box-sizing: border-box; vertical-align: 0; }
@@ -280,8 +286,8 @@
   body.ltr .card button { margin-left: 0; margin-right: 6px; }
   body.ltr .chip { margin-left: 0; margin-right: 4px; }
   body.ltr .st .ico { margin-left: 0; margin-right: 7px; }
-  body.ltr #bhead .spin { margin-left: 0; margin-right: 8px; }
-  body.ltr #bhead .bn, body.ltr #elapsed { margin-left: 0; margin-right: 8px; }
+  body.ltr .rh .spin { margin-left: 0; margin-right: 8px; }
+  body.ltr .rh .bn, body.ltr .clock { margin-left: 0; margin-right: 8px; }
   body.ltr .tracerow, body.ltr .trace-list { margin-right: 0; margin-left: 32px; }
   body.ltr .acts { float: right; }
   body.ltr .trace:before { margin-left: 0; margin-right: 5px; }
@@ -368,9 +374,9 @@
           menu: 'עוד', pro: 'פרו', privacy: 'פרטיות ואבטחה', hist: 'שיחות קודמות', recent: 'שיחות אחרונות', logout: 'התנתק מ-Claude',
           closetab: 'סגור את הלשונית',
           coh: 'סולסמית\' מותאם לחברה שלכם', cot: 'כללי הסדנה שלכם, תבניות, שרטוטים ורשימות חלקים בפורמט שלכם. נשמח לבנות.',
-          quote: 'בקשת הצעת מחיר', linkedin: 'יניר בלינקדאין', working: 'עובד על הבקשה', dirnow: 'שומר ב:', stepn: 'צעד ', bstop: 'עצור',
-          bnote: 'אפשר להמשיך לעבוד בסולידוורקס. החלונית לא תקפוץ קדימה; אם אצטרך תשובה, היא תחכה כאן.',
-          stop: 'עצור', send: 'שלח', ph: 'מה לעשות בקובץ הזה?',
+          quote: 'בקשת הצעת מחיר', linkedin: 'יניר בלינקדאין', dirnow: 'שומר ב:',
+          bnote: 'אפשר להמשיך לעבוד, ולשלוח הודעה על קובץ אחר בינתיים. החלונית לא תקפוץ קדימה; אם אצטרך תשובה, היא תחכה כאן.',
+          stop: 'עצור הכול', send: 'שלח', ph: 'מה לעשות בקובץ הזה?',
           foot: 'גם מהנדס טוב טועה לפעמים. בדוק מידות קריטיות מול השרטוט.',
           wh: 'שלום, אני סולסמית\'.', ws: 'אני עובד בתוך הקובץ הפתוח שלך, ומחכה ברקע עד שתפנה אליי.',
           tour: 'סיור קצר: מה אני יודע לעשות', later: 'אחר כך', close: 'סגור',
@@ -396,9 +402,9 @@
           menu: 'More', pro: 'Pro', privacy: 'Privacy & security', hist: 'Previous chats', recent: 'Recent chats', logout: 'Sign out of Claude',
           closetab: 'Close the tab',
           coh: 'SolSmith tailored to your company', cot: 'Your shop rules, templates, drawings and parts lists in your format. We build it for you.',
-          quote: 'Ask for a quote', linkedin: 'Yanir on LinkedIn', working: 'Working on it', dirnow: 'Saving to:', stepn: 'Step ', bstop: 'Stop',
-          bnote: 'Keep working in SolidWorks. This pane will not jump forward; if I need an answer, it waits here.',
-          stop: 'Stop', send: 'Send', ph: 'What should I do in this file?',
+          quote: 'Ask for a quote', linkedin: 'Yanir on LinkedIn', dirnow: 'Saving to:',
+          bnote: 'Keep working, or send a message about another file meanwhile. This pane will not jump forward; if I need an answer, it waits here.',
+          stop: 'Stop all', send: 'Send', ph: 'What should I do in this file?',
           foot: 'Good engineers make mistakes too. Check critical dimensions against the drawing.',
           wh: 'Hi, I am SolSmith.', ws: 'I work inside the file you have open, and wait in the background until you need me.',
           tour: 'Quick tour: what I can do', later: 'Later', close: 'Close',
@@ -421,7 +427,7 @@
                   ['Cost & simplify', 'How can this part / assembly be made cheaper or simpler without hurting its function?'],
                   ['Explain model', 'Explain this model: what drives what and how to change it']] }
   };
-  var cur = 'he', intro = false, slide = -1, stimer = null, t0 = 0, wasBusy = false;
+  var cur = 'he', intro = false, slide = -1, stimer = null;
   function byId(i) { return document.getElementById(i); }
   function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
   function setLang(l) {
@@ -440,8 +446,8 @@
     byId('m_folder').innerText = t.folder; byId('m_new').innerText = t.newchat; byId('m_file').innerText = t.file;
     byId('m_paste').innerText = t.paste; byId('drop').innerText = t.drop;
     byId('m_privacy').innerText = t.privacy;
-    byId('wk').innerText = t.working; byId('mdirk').innerText = t.dirnow;
-    byId('bstop').innerText = t.bstop; byId('bnote').innerText = t.bnote;
+    byId('mdirk').innerText = t.dirnow;
+    byId('bnote').innerText = t.bnote;
     byId('stop').title = t.stop; byId('send').title = t.send;
     byId('req').placeholder = t.ph;
     byId('foot').innerText = t.foot;
@@ -489,21 +495,18 @@
   }
 
   // The first screen shows while the conversation has no request of yours yet (a new chat brings it back).
-  // The working card counts the steps Python writes into #steps and keeps its own clock.
+  // Python draws a card per running message; its clock runs here (data-s = seconds when the card was drawn).
   function tick() {
-    var chat = byId('chat'), w = byId('welcome'), b = byId('busy'), busy = b.style.display == 'block', s, n;
+    var chat = byId('chat'), w = byId('welcome'), c = byId('runs').getElementsByClassName('clock'), i, s;
     var fresh = !chat.getElementsByClassName('me').length;
     if ((w.style.display == 'block') != fresh) {
       w.style.display = fresh ? 'block' : 'none';
       document.body.className = L[cur].dir + (fresh ? ' fresh' : '');
     }
-    if (busy && !wasBusy) { t0 = new Date().getTime(); }
-    wasBusy = busy;
-    if (busy) {
-      s = Math.floor((new Date().getTime() - t0) / 1000);
-      byId('elapsed').innerText = Math.floor(s / 60) + ':' + (s % 60 < 10 ? '0' : '') + (s % 60);
-      n = byId('steps').getElementsByClassName('st').length - byId('steps').getElementsByClassName('more').length;
-      byId('bn').innerText = n > 0 ? L[cur].stepn + n : '';
+    for (i = 0; i < c.length; i++) {
+      if (!c[i].t0) { c[i].t0 = new Date().getTime() - 1000 * Number(c[i].getAttribute('data-s')); }
+      s = Math.floor((new Date().getTime() - c[i].t0) / 1000);
+      c[i].innerText = Math.floor(s / 60) + ':' + (s % 60 < 10 ? '0' : '') + (s % 60);
     }
   }
   // copy the last reply (IE11: window.clipboardData; elsewhere the async clipboard)
@@ -586,11 +589,8 @@
 </div>
 <div id="chat"></div>
 <div id="busy">
-  <div id="bhead"><span class="spin"></span><span class="bt" id="wk">עובד על הבקשה</span><span class="bn" id="bn"></span>
-    <span id="elapsed">0:00</span><button id="bstop" onclick="act('stop')">עצור</button></div>
-  <div id="live"></div>
-  <div id="steps"></div>
-  <div id="bnote">אפשר להמשיך לעבוד בסולידוורקס. החלונית לא תקפוץ קדימה; אם אצטרך תשובה, היא תחכה כאן.</div>
+  <div id="runs"></div>
+  <div id="bnote">אפשר להמשיך לעבוד, ולשלוח הודעה על קובץ אחר בינתיים. החלונית לא תקפוץ קדימה; אם אצטרך תשובה, היא תחכה כאן.</div>
 </div>
 <div id="bottom">
   <div id="att"></div>
@@ -598,7 +598,7 @@
     <button class="cbtn" id="plus" onclick="act('file')" title="צרף קובץ"><i class="ic">&#xE723;</i></button>
     <textarea id="req" onkeydown="return keyd(event)" onfocus="foc(1)" onblur="foc(0)"
               placeholder="מה לעשות בקובץ הזה?"></textarea>
-    <button class="cbtn" id="stop" onclick="act('stop')" title="עצור"><i class="ic">&#xE71A;</i></button>
+    <button class="cbtn" id="stop" onclick="act('stop')" title="עצור הכול"><i class="ic">&#xE71A;</i></button>
     <button class="cbtn" id="send" onclick="act('send')" title="שלח"><i class="ic">&#xE725;</i></button>
   </div>
   <div id="chips"></div>

@@ -293,6 +293,17 @@ command without `--doc` works on THAT file (and `doc` in a script is that file),
 clicked into another document - they keep working while you work. Never use `sw.ActiveDoc` in a script for the
 model you work on: use `doc`. A new file you create is a different matter: PartBuilder / `--doc PATH`.
 
+**The user sends messages about several files at once**, each to its own Claude like you, in the same SolidWorks
+(`other_messages_running_on` names those running when you started; more may start later). So:
+- Change only `job_document` and files you create. Your task needs a change in another model (the part behind a
+  drawing)? The commands with `--doc THAT_MODEL` reserve it by themselves; before a script that changes it, run
+  `python "{SCRIPTS}\swx.py" claim THAT_MODEL`. Refused = another message works on it: do the rest, and tell the user
+  what waits for it. Never work around it.
+- Never close, save or rebuild documents that are not yours. Give your scripts and files names with the document's name.
+- A command may wait a little for SolidWorks to finish another message's command: that is not an error.
+- Two `<chat_state>` blocks: the last answer in the chat, and the last one about this document. "This", "it" and
+  "continue" mean this document; "like the previous one" may mean the other.
+
 ## Shell (each refused command costs the user a round trip)
 - Read files with Read, search with Grep / Glob - not with cat / grep / find in Bash.
 - A new script: write AND run it in one call - `python "{SCRIPTS}\swx.py" run - --name SHORT_NAME <<'PY'`, the

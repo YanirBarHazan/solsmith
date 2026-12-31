@@ -30,6 +30,7 @@ os.environ.setdefault("SW_REQUIRE_REV", "")   # any version unless the user lock
 os.environ["SW_DAYLOG_MODE"] = "worker"   # day log: one line per changing command (serve), not per process
 os.environ["SW_FAST"] = "0"   # long-lived: fast mode only around each command (serve), never for the whole session
 import pythoncom  # noqa: E402
+import parallel  # noqa: E402
 import contract  # noqa: E402
 import daylog  # noqa: E402
 import sw_common as c  # noqa: E402
@@ -49,6 +50,7 @@ RUN_TIMEOUT = float(os.environ.get("SW_RUN_TIMEOUT", "600")) or None   # seconds
 CTL = None      # swctl.Control, set by serve()
 REV = None      # SolidWorks revision, from the last ping
 _ORDER = itertools.count()      # arrival order inside one priority
+JOBS = {"now": None, "waiting": []}      # the running command and those in the queue: whose they are (swx SWX_OWNER)
 NO_CLOSE = re.compile(r"\b(CloseDoc|CloseAllDocuments|QuitDoc|close_out_docs)\s*\(")   # not in agents' scripts
 
 
@@ -714,6 +716,10 @@ class Worker:
         opt = dict(zip(args[1::2], args[2::2]))
         spec = opt.get("--edges", "selected").lower()
         doc = self.active()
+        want = getattr(self, "job_doc", None)
+        if want and parallel.norm(doc.GetPathName) != parallel.norm(want):      # the user is in another document
+            raise RuntimeError(f"fillet works on the active document, and that is not {os.path.basename(want)} now: "
+                               "make the fillet with a short `run` script on `doc`")
         if doc.GetType() != 1:
             raise RuntimeError("fillet: active document must be a part")
         n = 0
@@ -992,11 +998,19 @@ def _reply(conn, out):
             pass
 
 
-def control(cmd):
-    """status / cancel: answered by the reader thread at once, also while a command runs. No COM here."""
+def control(cmd, only=None):
+    """status / cancel: answered by the reader thread at once, also while a command runs. No COM here.
+    only: cancel just this message's command - several messages of the tab share the worker."""
+    now = JOBS["now"]
     if cmd == "status":
-        return CTL.status()
-    return CTL.cancel("user")
+        st = CTL.status()
+        return {**st, "owner": (now or {}).get("owner") if st["busy"] else None,
+                "waiting": [j.get("owner") for j in list(JOBS["waiting"]) if j["state"] == "queued"]}
+    if only is None:
+        return CTL.cancel("user")
+    if not now or now.get("owner") != only:
+        return {"cancelled": False, "why": "nothing of this message is running"}
+    return CTL.cancel("user", job=now["id"])
 
 
 def reader(conn, token, jobs):
@@ -1013,12 +1027,14 @@ def reader(conn, token, jobs):
     except Exception:
         return _reply(conn, {"ok": False, "result": traceback.format_exc(limit=3)[-1500:], "s": 0})
     if contract.COMMANDS[cmd].get("control"):
-        return _reply(conn, {"ok": True, "result": control(cmd), "s": 0})
+        return _reply(conn, {"ok": True, "result": control(cmd, req.get("only")), "s": 0})
     if cmd == "ping" and CTL.status()["busy"] and REV:
         # alive and busy: answer now (the tab and the MCP server check this before every command); an idle worker
         # still answers from SolidWorks below, so a dead connection (SolidWorks closed) is noticed
         return _reply(conn, {"ok": True, "result": {"rev": REV, "busy": True}, "s": 0})
-    job = {"conn": conn, "cmd": cmd, "args": args, "state": "queued", "id": None}
+    job = {"conn": conn, "cmd": cmd, "args": args, "state": "queued", "id": None, "owner": req.get("owner"),
+           "job_doc": req.get("job_doc")}
+    JOBS["waiting"].append(job)
     prio = 1 if req.get("prio") == 1 else 0     # 0 = the user (tab, Claude Code, MCP), 1 = background agents
     jobs.put((prio, next(_ORDER), job))         # same priority: first come, first served
     try:
@@ -1128,9 +1144,12 @@ def serve(worker=None):
     os.replace(os.path.join(PANEL, "worker.json.tmp"), os.path.join(PANEL, "worker.json"))
     while True:                          # one command at a time; COM stays on this thread
         _prio, _n, job = jobs.get()
+        if job in JOBS["waiting"]:
+            JOBS["waiting"].remove(job)
         if job["state"] == "gone":       # its caller stopped waiting before it started
             continue
         job["state"], job["id"] = "running", CTL._seq + 1
+        JOBS["now"], w.job_doc = job, job["job_doc"]
         t0 = time.time()
         gone = False
         try:

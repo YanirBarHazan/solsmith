@@ -80,6 +80,13 @@ Claude's internal summary closed under "Read more", Approve / Reject cards
 Files: `~/.solidworks-api/swpanel/` - settings.json, chat.log.jsonl, tokens.csv (per request, from Claude Code's
 result event), taskpane.log, agent/ (Claude's working folder).
 
+## Messages side by side (`parallel.py`)
+Up to 3 messages run at once (settings.json `max_requests`), each its own Claude on the document that was active when it
+was sent, with its own card, clock and Stop. SolidWorks does one command at a time: the worker's queue. Waits: a second
+message on the same document, a model together with a drawing or assembly that uses it, a document that is not saved
+yet. Two drawings run together, also of one model; a model is changed by one message at a time (`swx.py claim`).
+Buttons under an answer go on with that answer's document. Not yet run in a live SolidWorks (2026-12-31).
+
 ## Tests
 - `swpanel_bench.py` - 5 fixed requests on a test plate, each result checked by measurement; tokens per request.
   2026-11-18: input tokens 814,766 -> 116,900 (-86%) after the tool / prompt changes, all 5 PASS.

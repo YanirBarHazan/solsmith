@@ -17,6 +17,7 @@ import html as htmlmod
 import json
 import os
 import queue
+import re
 import shutil
 import struct
 import subprocess
@@ -27,6 +28,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import panel_files  # noqa: E402
 import panel_steps  # noqa: E402
+import parallel  # noqa: E402
 import policy  # noqa: E402
 import updater  # noqa: E402
 import agents as agentsmod  # noqa: E402
@@ -40,6 +42,7 @@ STOP = os.path.join(PANEL, "taskpane.stop")
 WATCH_EVERY = 5         # seconds between the watchdog's looks at the worker (watchdog.py)
 SETTINGS = os.path.join(PANEL, "settings.json")
 UPDATE_STATE = os.path.join(PANEL, "update.json")
+JOBS_DIR = os.path.join(PANEL, "jobs")               # one job file per running message
 CHAT_STATE = os.path.join(PANEL, "chat_state.json")  # fresh-chat mode: what carries from one request to the next
 JOB = os.path.join(PANEL, "job.json")             # the document the current request is bound to (swx.bind_job)
 TAB_STATE = os.path.join(PANEL, "tab.json")        # pid of the process that drives the tab + SolidWorks' pid
@@ -176,6 +179,16 @@ TXT = {                      # every line the tab itself shows; panel.html holds
         "wd_kill": "העובד של סולידוורקס נתקע ({why}) - הפעלתי אותו מחדש, והעבודה ממשיכה.",
         "wd_sw_hung": "סולידוורקס לא מגיב כבר כמה דקות. כדאי לחכות עוד קצת; אם הוא לא חוזר - לשמור מה שאפשר, לסגור ולפתוח מחדש.",
         "wd_give_up": "הפעלתי את העובד מחדש כמה פעמים וזה לא עזר. כדאי לשמור, לסגור את סולידוורקס ולפתוח אותו מחדש.",
+        "wait_same": "ההודעה תתחיל כשהבקשה על {t} תסתיים: שתיהן נוגעות באותו קובץ.",
+        "wait_alone": "ההודעה תתחיל כשהבקשה על {t} תסתיים: כשיש קובץ שלא נשמר עדיין, אי אפשר לעבוד עליהן במקביל.",
+        "wait_max": "כבר רצות {n} בקשות. ההודעה תתחיל כשאחת מהן תסתיים.",
+        "wait_card": "ממתינה",
+        "wait_drop": "בטל",
+        "wait_dropped": "ההודעה על {t} בוטלה לפני שהתחילה.",
+        "live_turn": "מחכה לתור שלה בסוליד",
+        "live_step": "שלב {n}",
+        "no_doc_name": "בלי מסמך",
+        "stopped_one": "נעצרה הבקשה על {t}.",
         "live_doc": "עובד על: {t}",
         "live_doc_note": "אפשר לעבור לקובץ אחר. הבקשה הזו נשארת על {t}.",
         "live_sw": "בסוליד עכשיו: {x}",
@@ -316,6 +329,16 @@ TXT = {                      # every line the tab itself shows; panel.html holds
         "wd_kill": "The SolidWorks worker was stuck ({why}) - I restarted it and the work goes on.",
         "wd_sw_hung": "SolidWorks has not responded for minutes. Wait a little longer; if it does not come back, save what you can, close it and open it again.",
         "wd_give_up": "Restarting the worker several times did not help. Save, close SolidWorks and open it again.",
+        "wait_same": "This starts when the request on {t} ends: both touch the same file.",
+        "wait_alone": "This starts when the request on {t} ends: with a file that is not saved yet they cannot run together.",
+        "wait_max": "{n} requests are running. This one starts when one of them ends.",
+        "wait_card": "Waiting",
+        "wait_drop": "Cancel",
+        "wait_dropped": "The message on {t} was cancelled before it started.",
+        "live_turn": "Waiting its turn in SolidWorks",
+        "live_step": "Step {n}",
+        "no_doc_name": "no document",
+        "stopped_one": "Stopped the request on {t}.",
         "live_doc": "Working on: {t}",
         "live_doc_note": "You can switch to another file. This request stays on {t}.",
         "live_sw": "In SolidWorks now: {x}",
@@ -454,12 +477,14 @@ def esc(s):
 SECURITY_DOC = "https://github.com/YanirBarHazan/solsmith/blob/main/docs/security/README.md"
 
 
-def claude_env():
+def claude_env(job=None, owner=None):
     """The environment of the Claude Code processes the tab starts. UTF-8 for every Python they run (without it a
     Hebrew script on stdin was read as cp1255), and the job file that binds swx commands to one document. A company
     policy may turn off Claude Code's own non-essential traffic (usage metrics, error reports, surveys, /feedback);
     the model connection itself stays."""
-    env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1", SWX_JOB=JOB)
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUTF8="1", SWX_JOB=job or JOB)
+    if owner:
+        env["SWX_OWNER"] = owner      # which message a SolidWorks command belongs to (parallel.py)
     if not policy.allowed("claude_nonessential_traffic"):
         env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
         env["DISABLE_TELEMETRY"] = "1"
@@ -474,6 +499,7 @@ class ClaudeSession:
 
     def __init__(self, exe, out, effort="medium"):
         self.exe, self.out, self.effort = exe, out, effort
+        self.job_file, self.owner = None, None
         self.proc, self.dirs, self.busy, self.t0 = None, None, False, 0.0
         self.last_event, self.out_tokens = 0.0, 0     # progress for the working card and the no-progress check
 
@@ -494,7 +520,7 @@ class ClaudeSession:
             cmd += ["--add-dir", d]
         if session:
             cmd += ["--resume", session]
-        self.proc = subprocess.Popen(cmd, cwd=AGENT, env=claude_env(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.proc = subprocess.Popen(cmd, cwd=AGENT, env=claude_env(self.job_file, self.owner), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=subprocess.STDOUT, encoding="utf-8", errors="replace",
                                      creationflags=subprocess.CREATE_NO_WINDOW)
         self.dirs = list(dirs)
@@ -679,13 +705,63 @@ def _start_worker():
     return p
 
 
+class Request:
+    """One message of the user and everything that belongs to it alone: its document, its Claude, its steps and
+    answer. Several run side by side (parallel.py). Bridge reads these fields through `self.cur`."""
+    FIELDS = {"claude": None, "run_": None, "job": None, "steps": None, "last_request": "", "last_reply": "",
+              "pending_state": None, "new_session": None, "limit_shown": False, "carry_pending": False,
+              "carry_ready": None, "pro_card_due": False, "np_asked": False, "np_extra": 0.0, "w_progress": 0.0}
+
+    def __init__(self, rid=None):
+        self.id, self.text, self.sel, self.attach, self.reply_to = rid, "", None, [], None
+        self.dead, self.saved, self.t0, self.why, self.live_html = False, None, time.time(), None, None
+        for k, v in self.FIELDS.items():
+            setattr(self, k, [] if k == "steps" else v)
+
+    def alive(self):
+        return bool(not self.dead and self.run_ and self.run_.is_alive())
+
+    def title(self):
+        return (self.job or {}).get("title") or ""
+
+
+def shown_name(title):
+    """A document's name as shown: without the SolidWorks ending, and kept left to right inside Hebrew text ("07 Arches"
+    read "Arches 07"). The marks are LRE / PDF: the IE engine does not know the newer isolates."""
+    return "\u202a" + re.sub(r"\.sld(prt|asm|drw)$", "", title, flags=re.I) + "\u202c" if title else ""
+
+
+class Tagged:
+    """The tab's queue as one message's Claude sees it: every event carries the message it belongs to."""
+    def __init__(self, q, req):
+        self.q, self.req = q, req
+
+    def put(self, ev):
+        self.q.put((ev[0], ev[1], self.req))
+
+
+def _own(name):
+    def get(self):
+        return getattr(self.req(), name)
+
+    def put(self, value):
+        setattr(self.req(), name, value)
+    return property(get, put)
+
+
 class Bridge:
     def __init__(self, sw, ctl):
         import win32com.client
         self.sw, self.ctl, self.wc = sw, ctl, win32com.client
         self.q = queue.Queue()
-        self.run_ = None
-        self.claude = None
+        self.cur = Request()            # the message being handled now, else the last one sent
+        self.tag = None                 # the document name on what is shown now
+        self.runs = []                  # messages running now
+        self.waiting = []               # messages that wait for one of them
+        self.answered = {}              # id -> ended message, for the buttons under its answer
+        self.seq = 0
+        self.shared = None              # "fresh_chat": false: the one long conversation
+        self.agent_req = None           # the message that started the agents: their results go to it
         self.worker = None
         self.alive = True               # False when this tab ended: its watchdog thread ends too
         self.attach = []
@@ -697,9 +773,8 @@ class Bridge:
         os.makedirs(self.set["save_dir"], exist_ok=True)
         self.exe = find_claude()
         self.pending_text = ""
-        self.steps = []                 # this turn: [{"id", "label", "state": now / done / fail, "raw"}]
         self.update_info = None
-        self.pro_line, self.pro_card_due = None, False
+        self.pro_line = None
         self._pro_asked = None          # the Pro update version already offered in this tab session
         # inject.json lets a local script type into the tab (live tests). Off unless a developer turns it on
         # (SWPANEL_TEST_HOOKS=1) or a policy allows it: otherwise any program could put words in the user's mouth.
@@ -708,18 +783,122 @@ class Bridge:
         self.ag = {}                    # id -> latest agent dict, in arrival order
         self.ag_open = set()
         self.agent_report = None        # results waiting for the main chat to be free
-        self.last_request = ""
-        self.last_reply = ""
-        self.job = None                 # the document this request is bound to: {"doc": path, "title"}
         self.doc_dirs = []              # folders of bound documents Claude may read (added with --add-dir)
         self.wstat = None               # the worker's `status` while a request runs (live card, progress)
-        self.w_progress = 0.0           # when the worker last showed progress (a new step)
-        self.np_asked = False           # "still working?" shown for this stretch without progress
-        self.np_extra = 0.0             # "keep waiting" pushes the stop this far
 
     def t(self, key, **kw):
         s = TXT[self.lang].get(key) or TXT["he"][key]
         return s.format(**kw) if kw and isinstance(s, str) else s
+
+    # ---- the messages running side by side ----
+    def req(self):
+        r = self.__dict__.get("cur")
+        if r is None:
+            r = self.__dict__["cur"] = Request()
+        return r
+
+    def running(self):
+        rs = [r for r in self.__dict__.get("runs") or [] if r.alive()]
+        c = self.req()
+        return rs + ([c] if c.alive() and c not in rs else [])
+
+    def max_requests(self):
+        """How many messages work at once. One long conversation ("fresh_chat": false) can only go one by one."""
+        if not self.fresh():
+            return 1
+        try:
+            return max(1, min(5, int(self.set.get("max_requests") or parallel.MAX_REQUESTS)))
+        except (TypeError, ValueError):
+            return parallel.MAX_REQUESTS
+
+    def uses(self, path):
+        """Every document an assembly or drawing uses, from SolidWorks; None = unknown. Asked only when another
+        message runs, and once per saved version of the file."""
+        try:
+            key = (parallel.norm(path), os.path.getmtime(path))
+            cache = self.__dict__.setdefault("_uses", {})
+            if key not in cache:
+                t = time.time()
+                got = self.sw.GetDocumentDependencies2(path, True, False, False)
+                cache[key] = None if got is None else {parallel.norm(p) for p in list(got)[1::2]}
+                log(f"uses {os.path.basename(path)}: {len(cache[key] or ())} documents in {time.time() - t:.1f} s")
+            return cache[key]
+        except Exception as e:
+            log(f"uses {path}: {e!r}"[:200])
+            return None
+
+    def blocker(self, req, ahead=()):
+        """What this message has to wait for: a Request, "max", or None. ahead: earlier waiting messages, so two
+        messages on one document keep their order."""
+        def side(x):
+            return {"doc": (x.job or {}).get("doc"), "claims": parallel.claims(x.id, PANEL) if x.id else []}
+        runs = [x for x in self.runs if x is not req]        # also one that has answered and is not closed yet
+        me = side(req)
+        for x in runs + list(ahead):
+            if parallel.conflict(me, side(x), self.uses):
+                return x
+        return "max" if len(runs) >= self.max_requests() else None
+
+    def write_running(self):
+        rows = {r.id: {"doc": (r.job or {}).get("doc"), "title": r.title()} for r in self.runs if r.id}
+        for i in range(10):
+            try:
+                write_json(os.path.join(PANEL, "requests.json"), rows)
+                return
+            except OSError as e:            # a command is reading it this moment
+                if i == 9:
+                    log(f"requests.json: {e!r}"[:200])
+                time.sleep(0.02)
+
+    def ended(self, req):
+        """A message is over (answered, stopped or failed): its card goes, its models are free, the next one starts."""
+        if req in (self.__dict__.get("runs") or []):
+            self.runs.remove(req)
+        if req.claude is not None and req.claude is not self.shared and not req.dead:
+            threading.Thread(target=req.claude.kill, daemon=True).start()       # answered: its process has no more use
+        if req.id:
+            parallel.release(req.id, PANEL)
+            for f in (os.path.join(JOBS_DIR, f"{req.id}.json"), os.path.join(PANEL, f"last_run_{req.id}.txt")):
+                try:
+                    os.remove(f)
+                except OSError:
+                    pass
+            self.answered[req.id] = req
+            for old in list(self.answered)[:-30]:
+                del self.answered[old]
+            self.write_running()
+
+    def start_waiting(self):
+        todo, self.waiting = self.waiting, []
+        for r in todo:
+            if self.blocker(r, self.waiting) is None:
+                self.start(r)
+            else:
+                self.waiting.append(r)
+        self.show_runs()
+
+    def show_runs(self):
+        """One card per running message - its document, clock, Stop, what it does - and a line per waiting one.
+        `live` and `show_steps` fill the cards; the page runs the clocks (data-s = seconds so far)."""
+        runs, now, rows = list(self.runs), time.time(), []
+        for r in runs:
+            r.live_html = None
+            rows.append(f'<div class="run"><div class="rh"><span class="spin"></span><span class="bt" title="{esc(r.title())}">'
+                        f'{esc(shown_name(r.title()) or self.t("no_doc_name"))}</span><span class="bn" id="bn_{r.id}"></span>'
+                        f'<span class="clock" data-s="{int(now - r.t0)}"></span>'
+                        f'<button class="rstop" onclick="act(\'stop:{r.id}\')">{esc(self.t("np_stop"))}</button></div>'
+                        f'<div class="live" id="live_{r.id}"></div><div class="steps" id="steps_{r.id}"></div></div>')
+        for r in self.waiting:
+            rows.append(f'<div class="run wait"><div class="rh"><span class="bt" title="{esc(r.text[:200])}">'
+                        f'{esc(self.t("wait_card"))}: {esc(shown_name(r.title()) or self.t("no_doc_name"))}</span>'
+                        f'<button class="rstop" onclick="act(\'drop:{r.id}\')">{esc(self.t("wait_drop"))}</button></div></div>')
+        self.el("runs").innerHTML = "".join(rows)
+        self.el("busy").style.display = "block" if rows else "none"
+        self.el("stop").style.display = "inline-block" if rows or (self.mgr and self.mgr.active()) else "none"
+        for r in runs:
+            self.show_steps(r)
+        if runs:
+            self.live()
 
     # ---- page helpers (main thread only) ----
     def doc(self):
@@ -788,12 +967,13 @@ class Bridge:
         flush()
         return "".join(out)
 
-    def bubble(self, text, who="ai", t=None, card=""):
+    def bubble(self, text, who="ai", t=None, card="", doc=None):
         """LEO-style message: avatar, name + time, soft bubble; `card` = buttons inside the bubble."""
         who_cls = who.split()[0]
         err = " err" if "err" in who else ""
         name, av = (self.t("ai_name"), AI_MARK) if who_cls == "ai" else (self.t("you"), esc(self.t("you_av")))
-        role = ""
+        doc = self.__dict__.get("tag") if doc is None else doc      # which document this message is about
+        role = f'<span class="dt" title="{esc(doc)}">{esc(shown_name(doc))}</span>' if doc else ""
         tm = t or time.strftime("%H:%M")
         self.add(f'<div class="row {who_cls}"><div class="av">{av}</div><div class="body">'
                  f'<div class="who"><span class="nm">{esc(name)}</span>{role} <span class="tm">{esc(tm)}</span></div>'
@@ -806,15 +986,6 @@ class Bridge:
 
     def sys(self, text):
         self.add(f'<div class="sys"><span>{esc(text)}</span></div>')
-
-    def busy(self, on):
-        self.el("busy").style.display = "block" if on else "none"
-        self.el("stop").style.display = "inline-block" if on or (self.mgr and self.mgr.active()) else "none"
-        self.el("send").style.display = "none" if on else "inline-block"
-        if not on:
-            self.el("steps").innerHTML = ""
-            self.el("live").innerHTML = ""
-            self._live_html = ""
 
     # ---- background agents
     def launch_agent(self, a):
@@ -875,6 +1046,7 @@ class Bridge:
         if not self.mgr.active():
             self.mgr.clear_finished()
             self.ag = {}
+        self.agent_req = self.req()
         self.sys(self.t("agents_start", n=len(items), m=self.mgr.max))
         self.mgr.add_batch(items)
         try:
@@ -907,7 +1079,7 @@ class Bridge:
         while self.alive and not os.path.exists(STOP):
             time.sleep(WATCH_EVERY)
             try:
-                needed = bool((self.mgr and self.mgr.active()) or (self.run_ and self.run_.is_alive()))
+                needed = bool((self.mgr and self.mgr.active()) or self.runs)
                 if not needed and not os.path.exists(os.path.join(PANEL, "worker.json")):
                     continue
                 st = swx.call("status", [])
@@ -951,7 +1123,7 @@ class Bridge:
         bar.style.display = "block"
         if self.mgr and self.mgr.active():          # Stop reaches the agents even while the main chat is idle
             self.el("stop").style.display = "inline-block"
-        elif not (self.run_ and self.run_.is_alive()):
+        elif not (self.running() or self.waiting):
             self.el("stop").style.display = "none"
         self.el("flow").innerHTML = agentsmod.flow_svg(rows, self.lang)
         html_ = ""
@@ -965,10 +1137,10 @@ class Bridge:
         self.el("agents").innerHTML = html_
 
     def flush_agent_report(self):
-        """Hand the agents' results to the main Claude as soon as it is free."""
-        if self.agent_report and not (self.run_ and self.run_.is_alive()):
+        """Hand the agents' results to a Claude on the document of the message that started them."""
+        if self.agent_report:
             msg, self.agent_report = self.agent_report, None
-            self.send(msg, echo=False)
+            self.send(msg, echo=False, reply_to=self.agent_req)
 
     def img_card(self, paths):
         return "".join(f'<img class="shot" src="file:///{esc(p.replace(chr(92), "/"))}">' for p in paths
@@ -986,17 +1158,21 @@ class Bridge:
             btns.append((f"open:{len(self.opens) - 1}", f"{self.t('open_btn')} {os.path.basename(p)}", "no"))
         return self.card(btns)
 
-    def show_steps(self):
-        """The live list under "Working...": the last 5 steps, each one line in plain words."""
+    def show_steps(self, req=None):
+        """The live list in a message's card: its last steps, each one line in plain words (fewer when several run)."""
+        req = req or self.req()
+        if req not in self.runs:
+            return
+        n = 5 if len(self.runs) == 1 else 2
         icon = {"now": '<span class="spin"></span>', "done": "&#10003;", "fail": "&#10007;"}
-        rows = self.steps[-5:]
         html_ = ""
-        if len(self.steps) > 5:
-            html_ += f'<div class="st more">{esc(self.t("more", n=len(self.steps) - 5))}</div>'
-        for st in rows:
+        if len(req.steps) > n:
+            html_ += f'<div class="st more">{esc(self.t("more", n=len(req.steps) - n))}</div>'
+        for st in req.steps[-n:]:
             html_ += (f'<div class="st {st["state"]}"><span class="ico">{icon[st["state"]]}</span>'
                       f'{esc(st["label"])}</div>')
-        self.el("steps").innerHTML = html_
+        self.el(f"steps_{req.id}").innerHTML = html_
+        self.el(f"bn_{req.id}").innerText = self.t("live_step", n=len(req.steps)) if req.steps else ""
 
     def trace(self, p):
         """Under the reply: "5 steps · 14 s · 12K tokens · 2 to check", copy and thumbs; a click opens the steps."""
@@ -1013,11 +1189,15 @@ class Bridge:
         items = "".join(f'<div class="st {"fail" if s["state"] == "fail" else "done"}"><span class="ico">'
                         f'{mark[s["state"]]}</span>{esc(s["label"])}</div>' for s in self.steps)
         acts = (f'<span class="acts"><button onclick="copyLast()" title="{esc(self.t("copy"))}"><i class="ic">&#xE8C8;</i></button>'
-                f'<button onclick="act(\'fb:up\')" title="{esc(self.t("fb_up"))}"><i class="ic">&#xE8E1;</i></button>'
-                f'<button onclick="act(\'fb:down\')" title="{esc(self.t("fb_down"))}"><i class="ic">&#xE8E0;</i></button></span>')
+                f'<button onclick="act(\'fb:up:{self.req().id}\')" title="{esc(self.t("fb_up"))}"><i class="ic">&#xE8E1;</i></button>'
+                f'<button onclick="act(\'fb:down:{self.req().id}\')" title="{esc(self.t("fb_down"))}"><i class="ic">&#xE8E0;</i></button></span>')
         self.add(f'<div class="tracerow">{acts}<span class="trace" onclick="tog(this.parentNode)">{esc(line)}</span></div>'
                  f'<div class="trace-list" style="display:none">{items}</div>')
         self.steps = []
+
+    def mine(self, flag):
+        """A button under an answer belongs to that message: a click goes on with ITS document and state."""
+        return f"{flag}:{self.req().id}" if self.req().id else flag
 
     def plan_card(self, plan, buttons=True):
         import re
@@ -1026,8 +1206,8 @@ class Bridge:
         box = f'<div class="plan"><div class="ph">{esc(self.t("plan_head"))}</div>{rows}</div>'
         if not buttons:
             return box
-        return (box + self.card([("plan_all", self.t("plan_all_btn"), "ok"),
-                             ("plan_one", self.t("plan_one_btn"), "no"),
+        return (box + self.card([(self.mine("plan_all"), self.t("plan_all_btn"), "ok"),
+                             (self.mine("plan_one"), self.t("plan_one_btn"), "no"),
                              ("plan_edit", self.t("plan_edit_btn"), "ghost")]))
 
     def show_info(self):
@@ -1101,11 +1281,29 @@ class Bridge:
 
     def save_chat_state(self, state):
         """After each request: Claude's <state> block (or the previous one when it wrote none), plus this request
-        and its answer - all the next request's fresh conversation gets from this one."""
-        old = self.chat_state()
-        st = {"state": state or old.get("state") or "", "request": self.last_request or "",
-              "reply": panel_steps.parse_state(self.last_reply or "")[0], "t": time.time()}
-        write_json(CHAT_STATE, st)
+        and its answer - all the next request's fresh conversation gets from this one. Kept for the last answer and,
+        since messages run side by side, for the last documents as well."""
+        old, key = self.chat_state(), parallel.norm((self.job or {}).get("doc"))
+        docs = old.get("docs") or {}
+        was = docs.get(key) or ({} if key and old.get("doc") not in (None, key) else old)
+        st = {"state": state or was.get("state") or "", "request": self.last_request or "",
+              "reply": panel_steps.parse_state(self.last_reply or "")[0], "t": time.time(), "doc": key,
+              "title": self.req().title()}
+        self.req().saved = st
+        if key:
+            docs.pop(key, None)
+            docs[key] = st
+        write_json(CHAT_STATE, dict(st, docs=dict(list(docs.items())[-12:])))
+
+    def carried(self, req):
+        """The state blocks a message starts from: the last answer in the chat, and the last one about its own
+        document. A click on a button under an answer goes on from that answer."""
+        if req.reply_to is not None and req.reply_to.saved:
+            return [req.reply_to.saved]
+        last = self.chat_state()
+        own = (last.get("docs") or {}).get(parallel.norm((req.job or {}).get("doc")))
+        out = [x for x in (last, own) if x and (x.get("state") or x.get("request") or x.get("reply"))]
+        return out[:1] if len(out) == 2 and out[0].get("t") == out[1].get("t") else out
 
     def chat_entries(self):
         """This chat's lines from chat.log.jsonl (user requests and answers), for a summary without a model."""
@@ -1129,7 +1327,8 @@ class Bridge:
     def chatlog(self, who, text):
         with open(os.path.join(PANEL, "chat.log.jsonl"), "a", encoding="utf-8") as f:
             f.write(json.dumps({"t": time.strftime("%Y-%m-%d %H:%M:%S"), "who": who, "text": text,
-                                "session": self.set.get("session")}, ensure_ascii=False) + "\n")
+                                "session": self.set.get("session"),
+                                **({"doc": self.tag} if self.__dict__.get("tag") else {})}, ensure_ascii=False) + "\n")
 
     # ---- SolidWorks state ----
     def selection(self):
@@ -1150,11 +1349,10 @@ class Bridge:
             self.sel_info, self.sel_txt = {"error": repr(e)[:100]}, self.t("no_sw")
 
     # ---- actions ----
-    def send(self, text, echo=True, force=False):
-        if self.run_ and self.run_.is_alive():
-            self.sys(self.t("busy"))
-            return
-        if echo and not force and not self.fresh() and self.set.get("session"):
+    def send(self, text, echo=True, force=False, reply_to=None):
+        """A message of the user (or the agents' results): bound to the document in front NOW - for a click under an
+        answer, to that answer's document - and started at once, or when what it must wait for has ended."""
+        if echo and not force and not self.running() and not self.fresh() and self.set.get("session"):
             ctx_k = int(self.set.get("last_context") or 0)
             m = panel_steps.idle_new_chat_due(self.set.get("last_end"), ctx_k, time.time())
             if m:                       # the cache is gone: ask before re-reading the whole chat
@@ -1166,56 +1364,106 @@ class Bridge:
         if not self.exe:
             self.bubble(self.t("no_cli"), "ai err")
             return
-        self.last_request = text
+        self.selection()
+        self.seq += 1
+        req = self.cur = Request(f"r{self.seq}")
+        req.text, req.reply_to, req.sel = text, reply_to, self.sel_info
+        info = self.sel_info if isinstance(self.sel_info, dict) else {}
+        req.job = {"doc": info.get("path") or "", "title": info.get("doc") or "", "t": time.time()}
+        if reply_to is not None and reply_to.job and reply_to.job.get("title"):
+            req.job = dict(reply_to.job, t=time.time())
+            if parallel.norm(req.job["doc"]) != parallel.norm(info.get("path")):
+                req.sel = {"doc": req.job["title"], "path": req.job["doc"], "n": 0, "types": []}
+        self.last_request, self.tag = text, req.title()
         if echo:
             self.bubble(text, "me", card=self.img_card([a for a in self.attach
                                                         if a.lower().endswith(panel_files.IMAGES)]))
         self.chatlog("user", text)
-        self.selection()
-        self.bind_job()
+        self.tag = None
+        req.attach, self.attach = self.attach, []
+        self.show_info()
+        b = self.blocker(req, self.waiting)
+        if b is None:
+            self.start(req)
+            return
+        self.waiting.append(req)
+        unsaved = b != "max" and not all(os.path.isfile((x.job or {}).get("doc") or "") for x in (req, b))
+        self.sys(self.t("wait_max", n=len(self.running())) if b == "max" else
+                 self.t("wait_alone" if unsaved else "wait_same", t=shown_name(b.title()) or self.t("no_doc_name")))
+        self.show_runs()
+
+    def start(self, req):
+        """Its own Claude, on its own document."""
+        before, self.cur = self.req(), req
+        text = req.text
+        self.bind_job(req.job)
         ctx = {"solidworks_rev": _get(self.sw, "RevisionNumber"), "require_rev": REQUIRE,
-               "active_document": self.sel_info, "save_folder": self.set["save_dir"],
-               "attached_files": self.attach, "ui_language": self.lang}
+               "active_document": req.sel, "save_folder": self.set["save_dir"],
+               "attached_files": req.attach, "ui_language": self.lang}
+        others = [r.title() for r in self.running() if r is not req and r.title()]
+        if others:
+            ctx["other_messages_running_on"] = others
         if self.job and self.job.get("doc"):
             ctx["job_document"] = self.job["doc"]
         if self.pro_line:
             ctx["pro"] = self.pro_line
-        st = self.chat_state() if self.fresh() else {}
+        st = self.carried(req) if self.fresh() else []
         if (not st) if self.fresh() else not self.set.get("session"):
             self.pro_card_due = True        # first reply of a conversation: the Pro card (when not active)
         if st:                              # fresh chat per request: the short state, not the whole history
-            text = panel_steps.carry_block(st.get("state"), st.get("request"), st.get("reply")) + "\n\n" + text
+            text = "\n\n".join([panel_steps.carry_block(x.get("state"), x.get("request"), x.get("reply"), x.get("title"))
+                                 for x in st] + [text])
         carry, self.carry = getattr(self, "carry", None), None
         if carry:                           # the previous chat's summary, once, instead of its whole history
             text = f"<previous_chat_summary>\n{carry}\n</previous_chat_summary>\n\n{text}"
         prompt = (text + "\n\n<swpanel_context>\n" + json.dumps(ctx, ensure_ascii=False, separators=(",", ":")) +
                   "\n</swpanel_context>")
-        self.attach = []
-        self.show_info()
         self.last_reply = ""
-        if self.claude is None:
-            self.claude = ClaudeSession(self.exe, self.q, self.set.get("effort", "medium"))
+        if self.fresh():                # a conversation per request: its context starts small every time
+            self.claude = ClaudeSession(self.exe, Tagged(self.q, req), self.set.get("effort", "medium"))
+            self.claude.job_file, self.claude.owner = os.path.join(JOBS_DIR, f"{req.id}.json"), req.id
+        else:
+            if self.shared is None:
+                self.shared = ClaudeSession(self.exe, None, self.set.get("effort", "medium"))
+            self.claude, self.shared.out = self.shared, Tagged(self.q, req)
         self.run_ = self.claude
+        self.pending_state = None
         threading.Thread(target=self.warm_worker, daemon=True).start()
-        if self.fresh():
-            self.claude.kill()              # a new conversation per request: its context starts small every time
-            self.pending_state = None
-        self.claude.send(prompt, None if self.fresh() else self.set.get("session"),
-                         [self.set["save_dir"]] + self.doc_dirs)
-        self.wstat, self.w_progress, self.np_asked, self.np_extra = None, time.time(), False, 0.0
-        threading.Thread(target=self.poll_worker, args=(self.claude,), daemon=True).start()
-        self.busy(True)
-        log(f"run: session={self.set.get('session')} chars={len(text)}")
+        try:
+            self.claude.send(prompt, None if self.fresh() else self.set.get("session"),
+                             [self.set["save_dir"]] + self.doc_dirs)
+        except OSError as e:            # Claude Code did not start: said in the chat; the other messages go on
+            self.claude.kill()
+            log(f"claude did not start: {e!r}"[:300])
+            self.bubble(repr(e)[:200], "ai err", doc=req.title())
+            self.ended(req)
+            self.cur = before if before.alive() else req
+            return
+        req.t0 = self.w_progress = time.time()
+        self.np_asked, self.np_extra = False, 0.0
+        self.runs.append(req)
+        self.write_running()
+        if not (self.__dict__.get("poller") and self.poller.is_alive()):
+            self.poller = threading.Thread(target=self.poll_worker, daemon=True)
+            self.poller.start()
+        self.show_runs()
+        log(f"run {req.id}: {req.title()!r} beside {len(self.runs) - 1}, session={self.set.get('session')} "
+            f"chars={len(text)}")
 
-    def bind_job(self):
+    def bind_job(self, job=None):
         """This request belongs to the document active NOW: swx commands without --doc go to it (swx.bind_job)
         while the user works on in other documents. Its folder becomes readable for Claude (ls / Read there
         were denied: the model folders are outside the save folder)."""
-        info = self.sel_info if isinstance(self.sel_info, dict) else {}
-        path = info.get("path") or ""
-        self.job = {"doc": path, "title": info.get("doc") or "", "t": time.time()}
+        if job is None:
+            info = self.sel_info if isinstance(self.sel_info, dict) else {}
+            job = {"doc": info.get("path") or "", "title": info.get("doc") or "", "t": time.time()}
+        self.job, path = job, job["doc"]
         try:
-            write_json(JOB, self.job)
+            if self.req().id and self.fresh():
+                os.makedirs(JOBS_DIR, exist_ok=True)
+                write_json(os.path.join(JOBS_DIR, f"{self.req().id}.json"), job)
+            else:
+                write_json(JOB, job)
         except OSError as e:
             log(f"job file: {e!r}"[:200])
         d = os.path.dirname(path) if path else ""
@@ -1224,13 +1472,13 @@ class Bridge:
                 and d not in self.doc_dirs:
             self.doc_dirs = (self.doc_dirs + [d])[-MAX_DOC_DIRS:]
 
-    def poll_worker(self, session):
-        """While a request runs: the worker's status every 3 s (what runs in SolidWorks, which step) for the
-        live card and the no-progress check. `status` is answered at once, also while a command runs."""
+    def poll_worker(self):
+        """While messages run: the worker's status every 3 s (what runs in SolidWorks, for which message, who waits)
+        for the live cards and the no-progress check. `status` is answered at once, also while a command runs."""
         sys.path.insert(0, HERE)
         import swx
         last = None
-        while session.busy and not os.path.exists(STOP):
+        while self.runs and not os.path.exists(STOP):
             try:
                 r = swx.call("status", [])
                 st = r.get("result") if r.get("ok") else None
@@ -1238,60 +1486,71 @@ class Bridge:
                 st = None
             self.wstat = st if isinstance(st, dict) and st.get("busy") else None
             key = self.wstat and (self.wstat.get("id"), self.wstat.get("steps"), self.wstat.get("step"))
-            if key and key != last:
-                self.w_progress = time.time()
+            for q in list(self.runs):
+                # its command moved on, or it waits in the queue behind another one that does
+                if key and key != last and (self.works(q) or q.id in (self.wstat.get("waiting") or [])):
+                    q.w_progress = time.time()
             last = key
             time.sleep(3)
         self.wstat = None
 
-    def live(self):
-        """The lines under "Working on the request": which document, what runs in SolidWorks now, when Claude
-        last answered and the tokens so far. Called about once a second while busy."""
-        cl = self.claude
-        if not (self.run_ and self.run_.is_alive()) or cl is None:
-            return
-        rows = []
-        if self.job and self.job.get("title"):
-            rows.append(self.t("live_doc", t=self.job["title"]))
+    def works(self, req):
+        """Is the command running in SolidWorks now this message's?"""
         w = self.wstat
-        if w:
-            x = w.get("step") or {"run": "script"}.get(w.get("cmd"), w.get("cmd") or "")
-            of = w.get("of")
-            rows.append(self.t("live_sw_n", x=x, i=of[0], n=of[1]) if of and of[1] else self.t("live_sw", x=x))
-        ago = max(0, int(time.time() - (cl.last_event or cl.t0)))
-        line = self.t("live_last", s=ago) if ago < 120 else self.t("live_last_m", m=ago // 60)
-        if cl.out_tokens >= 100:
-            line += " · " + self.t("live_tok", k=cl.out_tokens / 1000)
-        rows.append(line)
-        if self.job and self.job.get("title") and self.sel_info and isinstance(self.sel_info, dict) \
-                and self.sel_info.get("doc") and self.sel_info.get("doc") != self.job["title"]:
-            rows.append(self.t("live_doc_note", t=self.job["title"]))
-        html_ = "".join(f"<div>{esc(r)}</div>" for r in rows)
-        if html_ != getattr(self, "_live_html", None):
-            self._live_html = html_
-            self.el("live").innerHTML = html_
+        return bool(w) and (w.get("owner") == req.id or (not w.get("owner") and len(self.runs) == 1))
+
+    def live(self):
+        """The lines in each message's card: what runs for it in SolidWorks now (or that it waits its turn), when
+        its Claude last answered and the tokens so far. Called about once a second while busy."""
+        for req in list(self.runs):
+            cl = req.claude
+            if not req.alive() or cl is None:
+                continue
+            rows, w = [], self.wstat
+            if self.works(req):
+                x = w.get("step") or {"run": "script"}.get(w.get("cmd"), w.get("cmd") or "")
+                of = w.get("of")
+                rows.append(self.t("live_sw_n", x=x, i=of[0], n=of[1]) if of and of[1] else self.t("live_sw", x=x))
+            elif w and req.id in (w.get("waiting") or []):
+                rows.append(self.t("live_turn"))
+            ago = max(0, int(time.time() - (cl.last_event or cl.t0)))
+            line = self.t("live_last", s=ago) if ago < 120 else self.t("live_last_m", m=ago // 60)
+            if cl.out_tokens >= 100:
+                line += " · " + self.t("live_tok", k=cl.out_tokens / 1000)
+            rows.append(line)
+            if len(self.runs) == 1 and req.title() and isinstance(self.sel_info, dict) \
+                    and self.sel_info.get("doc") and self.sel_info.get("doc") != req.title():
+                rows.append(self.t("live_doc_note", t=shown_name(req.title())))
+            html_ = "".join(f"<div>{esc(r)}</div>" for r in rows)
+            if html_ != req.live_html:
+                req.live_html = html_
+                self.el(f"live_{req.id}").innerHTML = html_
 
     def check_progress(self):
         """No step, no text and no new script step for NO_PROGRESS_S: ask; for STUCK_S (+ any "keep waiting"):
-        stop. The logs: 10% of the requests ran over 20 minutes, one 4.4 hours, and both long ones failed."""
-        cl = self.claude
-        if not (self.run_ and self.run_.is_alive()) or cl is None:
-            return
-        last = max(cl.last_event or cl.t0, self.w_progress)
-        idle = time.time() - last
-        ask_s = float(self.set.get("no_progress_min", NO_PROGRESS_S / 60)) * 60
-        if idle >= STUCK_S + self.np_extra:
-            log(f"no progress for {idle:.0f} s: stopped")
-            self.handle_flag("stop")
-            self.bubble(self.t("np_stopped", m=int(idle // 60)), "ai err")
-            self.chatlog("system", "stopped: no progress")
-        elif idle >= ask_s and not self.np_asked:
-            self.np_asked = True
-            log(f"no progress for {idle:.0f} s: asked")
-            self.bubble(self.t("np_q", m=int(idle // 60)), card=self.card([("np_wait", self.t("np_wait"), "ok"),
-                                                                           ("stop", self.t("np_stop"), "no")]))
-        elif idle < ask_s:
-            self.np_asked = False
+        stop that message. The logs: 10% of the requests ran over 20 minutes, one 4.4 hours, and both failed."""
+        for req in self.running():
+            cl = req.claude
+            if cl is None:
+                continue
+            stop = f"stop:{req.id}" if req.id else "stop"
+            idle = time.time() - max(cl.last_event or cl.t0, req.w_progress)
+            ask_s = float(self.set.get("no_progress_min", NO_PROGRESS_S / 60)) * 60
+            self.tag = req.title()
+            if idle >= STUCK_S + req.np_extra:
+                log(f"no progress for {idle:.0f} s: stopped")
+                self.handle_flag(stop)
+                self.bubble(self.t("np_stopped", m=int(idle // 60)), "ai err")
+                self.chatlog("system", "stopped: no progress")
+            elif idle >= ask_s and not req.np_asked:
+                req.np_asked = True
+                log(f"no progress for {idle:.0f} s: asked")
+                self.bubble(self.t("np_q", m=int(idle // 60)),
+                            card=self.card([(f"np_wait:{req.id}", self.t("np_wait"), "ok"),
+                                            (stop, self.t("np_stop"), "no")]))
+            elif idle < ask_s:
+                req.np_asked = False
+            self.tag = None
 
     def show_limit(self, info):
         key = {"session": "limit_session", "week": "limit_week"}.get(info["kind"], "limit_other")
@@ -1409,38 +1668,37 @@ class Bridge:
         for f in fs or ():
             self.add_files(lambda: [panel_files.save_copy(f, self.att_dir())], os.path.basename(f))
 
-    def halt(self):
-        """End the running request and its "working" card. A killed Claude sends no "end" event, so the card stayed
-        with its clock running and the user pressed Stop again and again (logs: up to 3 times in 20 s). What Claude
-        had already sent for this request is dropped too: it would show after "stopped"."""
-        if not (self.run_ and self.run_.is_alive()):
-            return
-        self.busy(False)                    # first: ending the process takes a moment
-        self.run_.kill()
-        self.wstat, self.np_asked, self.carry_pending = None, False, False
-        keep = []
-        try:
-            while True:
-                ev = self.q.get_nowait()
-                if ev[0] not in ("text", "step", "step_done", "result", "end", "error"):
-                    keep.append(ev)
-        except queue.Empty:
-            pass
-        for ev in keep:
-            self.q.put(ev)
+    def halt(self, only=None):
+        """End one message, or all of them with those still waiting. A killed Claude sends no "end" event, so its card
+        is closed here (it stayed with its clock running, and the user pressed Stop again and again). What it had
+        already sent is dropped too: it would show after "stopped"."""
+        rs = [only] if only is not None else self.running()
+        if only is None:
+            self.waiting = []
+        for r in rs:
+            r.dead = True
+            self.ended(r)
+        self.show_runs()                    # first: ending the processes takes a moment
+        for r in rs:
+            if r.run_:
+                r.run_.kill()
 
     STOP_GRACE = 10     # seconds a stopped script may stay inside one SolidWorks call before the worker is killed
 
-    def stop_worker_script(self, proc):
+    def stop_worker_script(self, proc, only=None):
         """Stop button: stop the running script in the warm worker but keep the worker (its warm connection and
         the user's SolidWorks state stay; it closes an open sketch and lists what the script left). Only a worker
-        still stuck inside one SolidWorks call after STOP_GRACE seconds is killed, as before."""
+        still stuck inside one SolidWorks call after STOP_GRACE seconds is killed, as before.
+        only: just this message's command. The others share the worker, so then it is never killed here (the
+        watchdog does it when SolidWorks is really stuck)."""
         try:
             sys.path.insert(0, HERE)
             import swx
-            r = swx.call("cancel", [])
+            r = swx.call("cancel", [], only=only)
             if r.get("ok") and not (r.get("result") or {}).get("cancelled"):
                 return                                  # nothing was running
+            if only and self.runs:
+                return
             t0 = time.time()
             while time.time() - t0 < self.STOP_GRACE:
                 st = swx.call("status", [])
@@ -1498,7 +1756,23 @@ class Bridge:
             aid = flag[6:]
             self.ag_open.symmetric_difference_update({aid})
             self.show_agents()
-        elif flag == "stop" and (self.run_ or self.mgr):
+        elif flag.startswith("stop:"):          # Stop in one message's card: the others go on
+            r = next((x for x in self.running() if x.id == flag[5:]), None)
+            if r:
+                self.halt(r)
+                threading.Thread(target=self.stop_worker_script, args=(self.worker, r.id), daemon=True).start()
+                self.sys(self.t("stopped_one", t=shown_name(r.title()) or self.t("no_doc_name")))
+                self.tag = r.title()
+                self.chatlog("system", "stopped")
+                self.tag = None
+                self.start_waiting()
+        elif flag.startswith("drop:"):          # a message that has not started yet
+            r = next((x for x in self.waiting if x.id == flag[5:]), None)
+            if r:
+                self.waiting.remove(r)
+                self.sys(self.t("wait_dropped", t=shown_name(r.title()) or self.t("no_doc_name")))
+                self.start_waiting()
+        elif flag == "stop" and (self.running() or self.waiting or self.mgr):
             if self.mgr:
                 self.mgr.stop_all()
             self.halt()
@@ -1510,10 +1784,10 @@ class Bridge:
             self.carry = None
             self.new_chat()
         elif flag == "carry":
-            if not (self.run_ and self.run_.is_alive()):
-                self.carry_pending = True
+            if not self.running():
                 self.sys(self.t("carrying"))
                 self.send(panel_steps.CARRY_PROMPT.get(self.lang, panel_steps.CARRY_PROMPT["en"]), echo=False)
+                self.carry_pending = True
         elif flag == "keep":
             self.sys(self.t("kept"))
         elif flag in ("idle_new", "idle_keep") and getattr(self, "held", None):
@@ -1538,13 +1812,13 @@ class Bridge:
             self.show_info()
             self.sel_txt = ""
             self.sys(self.t("lang_set"))
-        elif flag in ("approve", "reject"):
-            self.send(self.t("approved") if flag == "approve" else self.t("rejected"))
-        elif flag in ("plan_all", "plan_one", "next", "halt"):
-            self.send(self.t({"plan_all": "plan_all_msg", "plan_one": "plan_one_msg", "next": "next_msg",
-                              "halt": "halt_msg"}[flag]))
+        elif flag.split(":")[0] in ("approve", "reject", "plan_all", "plan_one", "next", "halt"):
+            name, _, rid = flag.partition(":")
+            self.send(self.t({"approve": "approved", "reject": "rejected", "plan_all": "plan_all_msg",
+                              "plan_one": "plan_one_msg", "next": "next_msg", "halt": "halt_msg"}[name]),
+                      reply_to=self.answered.get(rid) or next((x for x in self.runs if x.id == rid), None))
         elif flag == "update_now" and self.update_info:
-            if self.run_ and self.run_.is_alive():
+            if self.running() or self.waiting:
                 self.sys(self.t("busy"))
                 return
             self.sys(self.t("updating"))
@@ -1602,9 +1876,11 @@ class Bridge:
         elif flag == "close_yes":
             log("closed by the user")
             open(STOP, "w").close()          # the tab and the watcher end; the sign-in shortcut starts them again
-        elif flag in ("fb:up", "fb:down"):
+        elif flag.startswith(("fb:up", "fb:down")):
+            _, way, rid = (flag + ":").split(":")[:3]
+            of = self.answered.get(rid) or self.req()
             # a thumb under a reply: kept in the local chat log only (nothing is sent anywhere)
-            self.chatlog("feedback", flag[3:] + " | " + (self.last_request or "")[:200])
+            self.chatlog("feedback", way + " | " + (of.last_request or "")[:200])
             self.sys(self.t("fb_thanks"))
         elif flag == "intro_seen":
             self.set["intro_seen"] = installed_version()     # the short tour plays once
@@ -1635,18 +1911,34 @@ class Bridge:
             os.startfile(SECURITY_DOC)                     # the browser, not this pane
         elif flag == "plan_edit":
             self.el("req").focus()
-        elif flag == "np_wait":
-            self.np_extra += NO_PROGRESS_S          # the automatic stop moves on as well
-            if self.claude:
-                self.claude.last_event = time.time()
-            self.np_asked = False
-            self.sys(self.t("np_waiting"))
+        elif flag.startswith("np_wait:"):
+            for r in self.running():
+                if r.id == flag[8:]:
+                    r.np_extra += NO_PROGRESS_S          # the automatic stop moves on as well
+                    r.claude.last_event = time.time()
+                    r.np_asked = False
+                    self.sys(self.t("np_waiting"))
         elif flag == "relogin":                     # usage limit: sign in with another account
             if self.exe:
                 subprocess.Popen([self.exe, "auth", "login"], cwd=AGENT, creationflags=subprocess.CREATE_NEW_CONSOLE)
                 self.sys(self.t("relogin"))
 
-    def handle_event(self, kind, p):
+    def handle_event(self, kind, p, req=None):
+        """One event; req = the message whose Claude sent it (Tagged). While it is handled, self.cur is that message
+        and what is shown carries its document's name."""
+        if req is None:
+            self.one_event(kind, p)
+            return
+        if req.dead:                    # stopped: the rest of its output is not shown
+            return
+        before, self.cur, self.tag = self.req(), req, req.title()
+        try:
+            self.one_event(kind, p)
+        finally:
+            self.tag = None
+            self.cur = before if before.alive() or not req.alive() else req
+
+    def one_event(self, kind, p):
         if kind == "session" and p:
             self.new_session = p          # kept only if the turn succeeds (see "result")
         elif kind == "text":
@@ -1736,11 +2028,11 @@ class Bridge:
             self.trace(p)
             marker = panel_steps.parse_reply(txt + "\n" + self.last_reply)[2]
             if marker == "approve":
-                self.bubble(self.t("approve_q"), card=self.card([("approve", self.t("approve_btn"), "ok"),
-                                                                   ("reject", self.t("reject_btn"), "no")]))
+                self.bubble(self.t("approve_q"), card=self.card([(self.mine("approve"), self.t("approve_btn"), "ok"),
+                                                                   (self.mine("reject"), self.t("reject_btn"), "no")]))
             elif marker == "next":
-                self.bubble("", card=self.card([("next", self.t("next_btn"), "ok"),
-                                                ("halt", self.t("halt_btn"), "no")]))
+                self.bubble("", card=self.card([(self.mine("next"), self.t("next_btn"), "ok"),
+                                                (self.mine("halt"), self.t("halt_btn"), "no")]))
             log(f"result ok={p['ok']} s={p['s']:.1f} denied={p.get('denied')}")
             u = p.get("usage") or {}
             tf = os.path.join(PANEL, "tokens.csv")
@@ -1838,12 +2130,13 @@ class Bridge:
             self.bubble(p, "ai err")
             log(f"error: {p}")
         elif kind == "end":
-            self.busy(False)
-            summary, self.carry_ready = getattr(self, "carry_ready", None), None
+            self.ended(self.req())
+            summary, self.carry_ready = self.carry_ready, None
             if summary:
                 self.new_chat()
                 self.carry = summary
                 self.bubble(self.t("carried") + "\n\n" + summary)
+            self.start_waiting()
             self.flush_agent_report()
 
     def new_chat(self):
@@ -1947,13 +2240,15 @@ class Bridge:
             return False
         for d in rows[-40:]:
             show, plan, _m = panel_steps.parse_reply(d["text"])
-            self.bubble(show, "me" if d["who"] == "user" else "ai", t=d.get("t", "")[11:16],
+            self.bubble(show, "me" if d["who"] == "user" else "ai", t=d.get("t", "")[11:16], doc=d.get("doc") or "",
                         card=self.plan_card(plan, buttons=False) if plan else "")
         if rows:
             self.sys(self.t("resumed"))
         return bool(rows)
 
     def loop(self):
+        parallel.release(None, PANEL)       # what a tab that ended left behind
+        self.write_running()
         self.show_info()
         self.replay()          # nothing to replay: the page shows its first screen (greeting, tour, privacy lines)
         self.show_recent()
@@ -2006,7 +2301,7 @@ class Bridge:
                 self.selection()
                 self.el("sel").innerText = self.sel_txt
                 write_json(os.path.join(PANEL, "seen.json"), {
-                    "time": time.time(), "busy": bool(self.run_ and self.run_.is_alive()),
+                    "time": time.time(), "busy": bool(self.running()),
                     "session": self.set.get("session"), "sel": self.sel_txt,
                     "chat_text": self.el("chat").innerText[-1500:]})
             time.sleep(0.01 if self.upload and self.upload.f else 0.15)     # a file is coming in: no waiting
@@ -2323,8 +2618,8 @@ def run(clear_stop=True):
     finally:
         if br:
             br.alive = False
-        if br and br.claude:
-            br.claude.kill()
+        for r_ in br.running() if br else []:
+            r_.run_.kill()
         if br and br.mgr:
             br.mgr.stop_all()
         try:
@@ -2334,6 +2629,10 @@ def run(clear_stop=True):
         except Exception:
             pass
         log("stopped")
+
+
+for _f in Request.FIELDS:           # self.steps, self.job, ... = those of the message in self.cur
+    setattr(Bridge, _f, _own(_f))
 
 
 if __name__ == "__main__":

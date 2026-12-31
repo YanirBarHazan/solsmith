@@ -6,6 +6,7 @@
     python swx.py fillet 2 [--edges selected|x|y|z] [--name N] [--var V]
     python swx.py save [--doc PATH]
     python swx.py snapshot [--doc PATH] [--out X.png] [--view iso|front|top|right]
+    python swx.py claim PATH          before a script changes a model that is not this message's document (parallel.py)
     python swx.py run my_script.py [--background] [--timeout S]
     python swx.py run - --name NAME <<'PY'   the script on stdin: saved as <save folder>/scripts/NAME.py and run
     python swx.py asm_check [--interference] [--motion DRIVER:FOLLOWER=RATIO,...] [--travel PART:AXIS:MIN:MAX] [--full] [--doc PATH]   held, mate errors, motion, travel
@@ -37,6 +38,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import contract  # noqa: E402
+import parallel  # noqa: E402
 
 PANEL = os.path.join(os.path.expanduser("~"), ".solidworks-api", "swpanel")
 BUSY_WAIT = 90          # seconds a busy worker may keep a caller waiting before it counts as not running
@@ -84,7 +86,7 @@ def connect(port, wait=BUSY_WAIT):
             return None
 
 
-def call(cmd, args):
+def call(cmd, args, only=None):
     try:
         contract.check(cmd, args)
     except contract.ContractError as e:
@@ -125,6 +127,12 @@ def call(cmd, args):
         req = {"token": w["token"], "cmd": cmd, "args": args}
         if os.environ.get("SWX_PRIORITY") == "low":     # background agents: the user's own requests go first
             req["prio"] = 1
+        if only:
+            req["only"] = only
+        owner = os.environ.get("SWX_OWNER")
+        if owner:                        # one of several messages of the tab: `status` and Stop tell them apart
+            req["owner"] = owner
+            req["job_doc"] = job_doc(os.environ)
         s.sendall((json.dumps(req) + "\n").encode("utf-8"))
         data = b""
         try:
@@ -142,6 +150,32 @@ def call(cmd, args):
 
 
 DOC_COMMANDS = {k for k, v in contract.COMMANDS.items() if any(a["name"] == "--doc" for a in v["args"])}
+
+
+def job_doc(env):
+    try:
+        with open(env.get("SWX_JOB") or "", encoding="utf-8") as f:
+            return (json.load(f) or {}).get("doc") or ""
+    except (OSError, ValueError):
+        return ""
+
+
+def refused_by(cmd, args, environ=None):
+    """Messages run side by side in the tab: a command that changes a model other than this message's own document
+    claims it first. -> None, or the line that says who works on it."""
+    env = os.environ if environ is None else environ
+    owner = env.get("SWX_OWNER")
+    if not owner or not contract.COMMANDS.get(cmd, {}).get("changes_model") or "--doc" not in args[:-1]:
+        return None
+    path = args[args.index("--doc") + 1]
+    if parallel.norm(path) == parallel.norm(job_doc(env)):
+        return None
+    who = parallel.claim(path, owner)
+    return who and CLAIMED.format(path=os.path.basename(path), who=who)
+
+
+CLAIMED = ("{path} is being changed by another message of the user ({who}): nothing was done. Finish what does not need "
+           "it, then tell the user what waits for it. Do not work around this.")
 
 
 def bind_job(cmd, args, environ=None):
@@ -217,6 +251,11 @@ def script_from_stdin(argv, stdin=None, folder=None):
         folder = os.path.join(base or os.getcwd(), "scripts")
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, name + ".py")
+    owner = os.environ.get("SWX_OWNER")
+    if owner and len(parallel.running()) > 1 and os.path.exists(path):
+        with open(path, encoding="utf-8", errors="replace") as f:
+            if f.read() != src:          # another message may be waiting to run its script of this name
+                path = os.path.join(folder, f"{name}-{owner}.py")
     with open(path, "w", encoding="utf-8") as f:
         f.write(src)
     argv[argv.index("-")] = path
@@ -291,10 +330,18 @@ if __name__ == "__main__":
         argv = [a for a in argv if a != "--full"]     # display only: the whole print() output here
         if "-" in argv:                              # the script on stdin: written and run in ONE step
             argv = script_from_stdin(argv)
-    r = call(sys.argv[1], bind_job(sys.argv[1], argv))
+    if sys.argv[1] == "claim":
+        who = parallel.claim(argv[0], os.environ["SWX_OWNER"]) if argv and os.environ.get("SWX_OWNER") else None
+        print(CLAIMED.format(path=os.path.basename(argv[0]), who=who) if who else "ok")
+        sys.exit(1 if who else 0)
+    argv = bind_job(sys.argv[1], argv)
+    no = refused_by(sys.argv[1], argv)
+    r = {"ok": False, "result": no} if no else call(sys.argv[1], argv)
     sys.stdout.reconfigure(encoding="utf-8")
     if r.get("printed"):
-        print(trim_printed(r["printed"], "--full" in sys.argv))
+        own = os.environ.get("SWX_OWNER")
+        print(trim_printed(r["printed"], "--full" in sys.argv, *([os.path.join(PANEL, f"last_run_{own}.txt")]
+                                                                 if own and len(parallel.running()) > 1 else [])))
     if r.get("result") is not None or not r.get("ok"):
         import brief
         print(brief.dumps(r.get("result"), 10 ** 6 if "--full" in sys.argv else brief.LIST_MAX))

@@ -466,3 +466,28 @@ def test_worker_forgets_the_scripts_own_modules_before_a_run(worker, tmp_path):
     finally:
         sys.path.remove(str(helper.parent))
         sys.modules.pop("matelib_x", None)
+
+
+def test_stop_of_one_message_leaves_the_others_command(worker, monkeypatch):
+    """Two messages of the tab share the worker: `status` says whose command runs and who waits, and Stop in one
+    message's card does not touch the other's."""
+    swx = worker.swx
+    loop = script(worker.dir, "loop1.py", "while True:\n    pass\n")
+    ok = script(worker.dir, "ok1.py", "print('second ran')\n")
+    monkeypatch.setenv("SWX_OWNER", "r1")
+    t1, _b1 = in_background(swx.call, "run", [loop])
+    assert wait_busy(swx)["owner"] == "r1"
+    monkeypatch.setenv("SWX_OWNER", "r2")
+    t2, b2 = in_background(swx.call, "run", [ok])
+    t0 = time.time()
+    while swx.call("status", [])["result"]["waiting"] != ["r2"] and time.time() - t0 < 5:
+        time.sleep(0.02)
+    st = swx.call("status", [])["result"]
+    assert st["owner"] == "r1" and st["waiting"] == ["r2"]
+    assert swx.call("cancel", [], only="r2")["result"]["cancelled"] is False
+    assert swx.call("status", [])["result"]["busy"]
+    assert swx.call("cancel", [], only="r1")["result"]["cancelled"]
+    t1.join(10)
+    t2.join(10)
+    assert b2["r"]["ok"] and "second ran" in b2["r"]["printed"]
+    assert swx.call("status", [])["result"]["waiting"] == []
