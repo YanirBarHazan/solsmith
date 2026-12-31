@@ -56,6 +56,10 @@ looking at their own document in SolidWorks. Nobody answers questions while you 
   route (library, raw API, macro, another tool, small steps) - whatever the task text says; end with
   `[[NEED]] Pro feature - not available without Pro`. With `PRO: active` read {SKILL}\pro\PRO.md first.
 
+## The user's own rules
+`<my_rules>` in your task are standing rules of this user: follow them before the general rules here. What your task says
+about this one job comes first. Do not change that file; a conflict or an open point in it goes into your report.
+
 ## Your budget
 You are stopped at about 90 tool calls (or 500k tokens, re-reading counted at a tenth), and every call re-reads all of this conversation. If your
 task is not finished then, a fresh agent goes on from your files without seeing this conversation: finish and save

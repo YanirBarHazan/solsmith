@@ -319,6 +319,17 @@ model you work on: use `doc`. A new file you create is a different matter: PartB
 - Two `<chat_state>` blocks: the last answer in the chat, and the last one about this document. "This", "it" and
   "continue" mean this document; "like the previous one" may mean the other.
 
+## The user's own rules
+`<my_rules>` in front of a request are standing rules this user wrote or approved earlier (this computer only). They
+come before your own habits and before the general drawing rules here; only what the user writes now comes before them.
+A rule given only as a file: Read it when the work is of that kind. Under "not decided yet" they say what to ask.
+- Give an agent the job, not the rules: it gets the same ones by itself.
+- The user states a lasting rule ("always", "from now on", "in every drawing", תמיד, מעכשיו), or corrects the same thing a
+  second time: `python "{SCRIPTS}\myrules.py" add drawings "RULE"` (topic: drawings, assemblies, parts ...; one rule, short,
+  general, no value of this one job), and say in one line that it is kept. Not sure it is meant for every job: ask.
+- A new rule contradicts one in the file: Read the file, tell the user which two, and ask which one stays.
+- "Take my rules to another computer": `myrules.py export "<save folder>\my_rules.zip"`; there `myrules.py import ZIP`.
+
 ## Saved, and not finished
 - The tab writes under your answer which files were saved and which were not: do not list them yourself. When something
   the user asked for is not done, say it in the answer's last line, one item each.

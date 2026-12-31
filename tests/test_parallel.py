@@ -9,6 +9,7 @@ import threading
 import time
 import types
 
+import myrules
 import parallel
 import pytest
 import swpanel_taskpane as tp
@@ -58,6 +59,7 @@ def tab(tmp_path, monkeypatch):
                  ("SETTINGS", "settings.json"), ("AGENT", ""), ("STOP", "stop")):
         monkeypatch.setattr(tp, n, str(tmp_path / v))
     monkeypatch.setattr(parallel, "PANEL", str(tmp_path))
+    monkeypatch.setattr(myrules, "DIR", str(tmp_path / "my_rules"))          # never the rules of whoever runs this
     monkeypatch.setattr(tp, "log", lambda s: None)
     monkeypatch.setattr(swx, "call", lambda *a, **k: {"ok": True, "result": {"busy": False}})
     fake = tmp_path / "claude.py"
@@ -370,3 +372,15 @@ def test_read_rules_open_the_project_and_nothing_wide():
                        os.path.join(home, "Desktop", "x"), os.path.join(home, "Desktop"), r"\\srv\share\a\b",
                        r"C:\Jobs\AAA (1)\Work"])
     assert r == ["Read(//c/_PDM_/Job 1/Work/**)"]
+
+
+def test_the_users_own_rules_come_with_every_drawing_request(tab):
+    b = tab
+    myrules.add("drawings", "One BOM table per sheet", base=myrules.DIR)
+    b.on("a.SLDDRW")
+    b.send("make it nicer")                                 # says nothing about a drawing: its document does
+    b.on("c.SLDPRT")
+    b.send("add a hole")
+    b.until(lambda: not b.runs)
+    assert "One BOM table per sheet" in b.prompts[0]
+    assert "One BOM table" not in b.prompts[1] and 'topic="drawings"' in b.prompts[1]

@@ -30,6 +30,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import panel_files  # noqa: E402
 import panel_steps  # noqa: E402
 import parallel  # noqa: E402
+import myrules  # noqa: E402
 import policy  # noqa: E402
 import updater  # noqa: E402
 import agents as agentsmod  # noqa: E402
@@ -1195,6 +1196,9 @@ class Bridge:
                        "A worker sees only its own line. Keep the plan short: it is read by programs, not people.")
         if a.inputs:                # the agents it waits for: their reports and folders (open their parts there)
             prompt += "\n\nFinished before you (use their files, do not rebuild them):\n" + a.inputs
+        rules = myrules.block(a.task)
+        if rules:
+            prompt += "\n\n" + rules
         if a.handover:              # it reached its ceiling: a fresh process goes on, without the old conversation
             prompt += "\n\n" + a.handover
         if a.attempt > 1:           # a retry after a fault: go on from what the first attempt saved
@@ -1617,6 +1621,9 @@ class Bridge:
         carry, self.carry = getattr(self, "carry", None), None
         if carry:                           # the previous chat's summary, once, instead of its whole history
             text = f"<previous_chat_summary>\n{carry}\n</previous_chat_summary>\n\n{text}"
+        rules = myrules.block(f"{req.text} {(self.job or {}).get('doc')} {(self.job or {}).get('title')}")
+        if rules:                           # the user's standing rules, whole when the request is about their topic
+            text = f"{rules}\n\n{text}"
         prompt = (text + "\n\n<swpanel_context>\n" + json.dumps(ctx, ensure_ascii=False, separators=(",", ":")) +
                   "\n</swpanel_context>")
         self.last_reply = ""
