@@ -266,11 +266,13 @@ def parse_state(text):
     return (text[:m.start()] + text[m.end():]).strip(), m.group(1).strip()[:STATE_MAX]
 
 
-def carry_block(state, last_request, last_reply):
+def carry_block(state, last_request, last_reply, title=None):
     """What the next fresh chat starts from, instead of the whole previous chat. Pure."""
     if not (state or last_request or last_reply):
         return ""
     parts = ["<chat_state>"]
+    if title:
+        parts.append("About the document: " + str(title))
     if state:
         parts.append(state.strip()[:STATE_MAX])
     if last_request:

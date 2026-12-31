@@ -12,6 +12,7 @@ then cleans up and stays alive with its warm connection, instead of being killed
     CTL.status()                         from any thread: what runs, for how long, its last step
     step("extrude BASE", i, n)           from scripts and the library: progress + a cancel point; a no-op
                                          outside the worker
+    if stage("dimensions", 2, 4): ...    a planned stop point between whole pieces of a script (class Stages)
 """
 import ctypes
 import threading
@@ -21,6 +22,47 @@ import time
 class Cancelled(BaseException):
     """The running command was stopped (user, timeout, or the caller went away). A BaseException, so a script's
     `except Exception` cannot swallow it."""
+
+
+class Paused(BaseException):
+    """The script stopped by itself at a planned point because the user wrote something: nothing is half done."""
+
+
+class Stages:
+    """`stage(name, i, n)` in a script: the planned points where it may stop for a message of the user.
+
+        if stage("views", 1, 3):
+            ...
+        if stage("dimensions", 2, 3):
+            ...
+
+    Each call asks one thing: has the user written meanwhile? No (nearly always): the work goes on, at no cost. Yes:
+    the script ends there, before the stage starts, with the model whole. `run SCRIPT --from dimensions` goes on from
+    that stage: the ones before it answer False. Never by time - only where the script's author put a stage."""
+    def __init__(self, start=None, waiting=lambda: False, report=None):
+        self.start, self.waiting, self.report = start, waiting, report or step
+        self.names, self.done, self.now = [], [], None
+
+    def __call__(self, name, i=None, n=None):
+        name = str(name)
+        self.names.append(name)
+        if self.start is not None:
+            if name != self.start:
+                return False
+            self.start = None
+        if self.now is not None:
+            self.done.append(self.now)
+            self.now = None
+        if self.waiting():
+            raise Paused(name)
+        self.now = name
+        self.report(name, i, n)
+        return True
+
+    def check_found(self):
+        if self.start is not None:
+            raise ValueError(f"--from {self.start}: this script has no such stage (stages: {', '.join(self.names) or 'none'})"
+                             ": nothing was done")
 
 
 def _inject(thread_id, exc):

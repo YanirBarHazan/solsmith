@@ -115,7 +115,7 @@
       "result": "{doc, saved, path, result}"
     },
     "run": {
-      "summary": "Run a Python script in the warm worker. Names ready in the script: sw, doc (smart objects, swauto.py: no T() needed), c (sw_common), swcad, PartBuilder, T, and step(text, i, n) to report progress between steps. It can be stopped (cancel, a timeout, or the caller going away): the script stops at its next step, an open sketch is closed and the worker stays up.",
+      "summary": "Run a Python script in the warm worker. Names ready in the script: sw, doc (smart objects, swauto.py: no T() needed), c (sw_common), swcad, PartBuilder, T, and step(text, i, n) to report progress between steps, stage(name, i, n) for the planned points where it may stop when the user writes. It can be stopped (cancel, a timeout, or the caller going away): the script stops at its next step, an open sketch is closed and the worker stays up.",
       "changes_model": true,
       "args": [
         {
@@ -139,6 +139,11 @@
           "name": "--doc",
           "kind": "option",
           "help": "the document the script's `doc` is: by full path, never made active (the tab binds each request to the document that was active when it was sent)"
+        },
+        {
+          "name": "--from",
+          "kind": "option",
+          "help": "go on from this stage(): the stages before it are skipped (after a run that paused there for a message of the user)"
         }
       ],
       "result": "what the script printed",

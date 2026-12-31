@@ -30,6 +30,7 @@ os.environ.setdefault("SW_REQUIRE_REV", "")   # any version unless the user lock
 os.environ["SW_DAYLOG_MODE"] = "worker"   # day log: one line per changing command (serve), not per process
 os.environ["SW_FAST"] = "0"   # long-lived: fast mode only around each command (serve), never for the whole session
 import pythoncom  # noqa: E402
+import parallel  # noqa: E402
 import contract  # noqa: E402
 import daylog  # noqa: E402
 import sw_common as c  # noqa: E402
@@ -50,6 +51,7 @@ RUN_TIMEOUT = float(os.environ.get("SW_RUN_TIMEOUT", "600")) or None   # seconds
 CTL = None      # swctl.Control, set by serve()
 REV = None      # SolidWorks revision, from the last ping
 _ORDER = itertools.count()      # arrival order inside one priority
+JOBS = {"now": None, "waiting": []}      # the running command and those in the queue: whose they are (swx SWX_OWNER)
 NO_CLOSE = re.compile(r"\b(CloseDoc|CloseAllDocuments|QuitDoc|close_out_docs)\s*\(")   # not in agents' scripts
 
 
@@ -493,7 +495,7 @@ class Worker:
             out["assemblies"].append(row)
         if not full and len(out["assemblies"]) > 15:       # the failing ones first
             out["assemblies_not_shown"] = len(out["assemblies"]) - 15
-            bad = [a for a in out["assemblies"] if not a.get("ok", True)]
+            bad = sorted((a for a in out["assemblies"] if not a.get("ok", True)), key=lambda a: -a["floating"])
             out["assemblies"] = (bad + [a for a in out["assemblies"] if a.get("ok", True)])[:15]
         out["mate_errors"] = [{"mate": n, "error": c, "warning": w} for n, c, w in asmtools.mate_errors(doc)]
         if "--interference" in rest:
@@ -820,6 +822,10 @@ class Worker:
         opt = dict(zip(args[1::2], args[2::2]))
         spec = opt.get("--edges", "selected").lower()
         doc = self.active()
+        want = getattr(self, "job_doc", None)
+        if want and parallel.norm(doc.GetPathName) != parallel.norm(want):      # the user is in another document
+            raise RuntimeError(f"fillet works on the active document, and that is not {os.path.basename(want)} now: "
+                               "make the fillet with a short `run` script on `doc`")
         if doc.GetType() != 1:
             raise RuntimeError("fillet: active document must be a part")
         n = 0
@@ -894,13 +900,14 @@ class Worker:
         return {"doc": doc.GetTitle(), "png": out}
 
     def run(self, args):
-        """run SCRIPT [--background] [--timeout S]. The script can be stopped (swctl): at its next Python step
+        """run SCRIPT [--background] [--timeout S] [--from STAGE]. The script can be stopped (swctl): at its next Python step
         it raises swctl.Cancelled; stopped() then closes what it left open and lists what it built."""
         background = "--background" in args
         doc_path = None
         if "--doc" in args[:-1]:                 # the document this job belongs to (the tab binds each request)
             i = args.index("--doc")
             doc_path, args = args[i + 1], args[:i] + args[i + 2:]
+        start = args[args.index("--from") + 1] if "--from" in args[:-1] else None
         path = Worker.script_path(args)          # --timeout S is read by execute() (run_timeout)
         path = os.path.abspath(path) if path else ""
         if not (path.lower().endswith(".py") and os.path.isfile(path)):   # only a Python file on disk, nothing else
@@ -917,8 +924,9 @@ class Worker:
             tt = lambda obj, iface, mod=None: swauto.Auto(obj, iface, mod) if obj is not None else None  # noqa: E731
         else:
             sw, tt = self.sw, T
+        stages = self.stages = swctl.Stages(start, waiting=lambda: message_waits((JOBS["now"] or {}).get("owner")))
         ns = {"__name__": "__main__", "__file__": path, "sw": sw, "doc": doc, "c": c, "swcad": swcad,
-              "PartBuilder": swcad.PartBuilder, "T": tt, "step": swctl.step}
+              "PartBuilder": swcad.PartBuilder, "T": tt, "step": swctl.step, "stage": stages}
         scriptcheck.precheck(source, path)       # typos in library calls / syntax: refused before SolidWorks moves
         if background and NO_CLOSE.search(source):
             # live 2026-12-09: an agent's script closed an assembly while other agents worked in the same
@@ -936,6 +944,7 @@ class Worker:
         c.BACKGROUND = background
         try:
             exec(code, ns)
+            stages.check_found()
         except SystemExit as e:
             if e.code not in (None, 0):
                 raise RuntimeError(f"script exit {e.code}")
@@ -974,7 +983,7 @@ class Worker:
         """The script of `run [--background] [--timeout S] SCRIPT` (options in any order)."""
         i = 0
         while i < len(args):
-            if args[i] in ("--timeout", "--doc"):
+            if args[i] in ("--timeout", "--doc", "--from"):
                 i += 2
             elif args[i].startswith("--"):
                 i += 1
@@ -1116,11 +1125,29 @@ def _reply(conn, out):
             pass
 
 
-def control(cmd):
-    """status / cancel: answered by the reader thread at once, also while a command runs. No COM here."""
+def message_waits(owner):
+    """Has the user written to this message's Claude since its command started? (The tab keeps the file while so.)"""
+    return bool(owner) and os.path.exists(os.path.join(PANEL, "inbox", f"{owner}.json"))
+
+
+def control(cmd, only=None, why="user"):
+    """status / cancel: answered by the reader thread at once, also while a command runs. No COM here.
+    only: cancel just this message's command - several messages of the tab share the worker."""
+    now = JOBS["now"]
     if cmd == "status":
-        return CTL.status()
-    return CTL.cancel("user")
+        st = CTL.status()
+        return {**st, "owner": (now or {}).get("owner") if st["busy"] else None,
+                "waiting": [j.get("owner") for j in list(JOBS["waiting"]) if j["state"] == "queued"]}
+    if only is None:
+        return CTL.cancel("user")
+    if why == "correction":          # its commands still in the queue would work on what the user is correcting
+        for j in list(JOBS["waiting"]):
+            if j.get("owner") == only and j["state"] == "queued":
+                j["state"] = "gone"
+                _reply(j["conn"], {"ok": False, "result": {"stopped": why, "ran": False, "hint": CORRECTED}, "s": 0})
+    if not now or now.get("owner") != only:
+        return {"cancelled": False, "why": "nothing of this message is running"}
+    return CTL.cancel(why, job=now["id"])
 
 
 def reader(conn, token, jobs):
@@ -1137,12 +1164,15 @@ def reader(conn, token, jobs):
     except Exception:
         return _reply(conn, {"ok": False, "result": traceback.format_exc(limit=3)[-1500:], "s": 0})
     if contract.COMMANDS[cmd].get("control"):
-        return _reply(conn, {"ok": True, "result": control(cmd), "s": 0})
+        return _reply(conn, {"ok": True, "result": control(cmd, req.get("only"), "correction" if req.get("why") == "correction" else "user"),
+                             "s": 0})
     if cmd == "ping" and CTL.status()["busy"] and REV:
         # alive and busy: answer now (the tab and the MCP server check this before every command); an idle worker
         # still answers from SolidWorks below, so a dead connection (SolidWorks closed) is noticed
         return _reply(conn, {"ok": True, "result": {"rev": REV, "busy": True}, "s": 0})
-    job = {"conn": conn, "cmd": cmd, "args": args, "state": "queued", "id": None}
+    job = {"conn": conn, "cmd": cmd, "args": args, "state": "queued", "id": None, "owner": req.get("owner"),
+           "job_doc": req.get("job_doc")}
+    JOBS["waiting"].append(job)
     prio = 1 if req.get("prio") == 1 else 0     # 0 = the user (tab, Claude Code, MCP), 1 = background agents
     jobs.put((prio, next(_ORDER), job))         # same priority: first come, first served
     try:
@@ -1183,6 +1213,10 @@ def execute(w, cmd, args):
             pass
 
 
+CORRECTED = ("the user stopped it to correct you: their message comes right after this result. See what the script left, "
+             "put right what they point at, then finish the rest")
+
+
 def _execute(w, cmd, args):
     buf = io.StringIO()
     cancellable = bool(contract.COMMANDS[cmd].get("cancellable"))
@@ -1209,7 +1243,17 @@ def _execute(w, cmd, args):
         res = {"stopped": reason, "after_s": last.get("s"), "last_step": last.get("step"), **left}
         if reason == "timeout":
             res["hint"] = "the script ran past its timeout: split it into smaller steps or pass --timeout"
+        if reason == "correction":
+            res["hint"] = CORRECTED
         return False, res, buf.getvalue()
+    except swctl.Paused as e:            # a planned stop: the user wrote, the model is whole
+        CTL.end()
+        left = w.stopped()
+        if logged:
+            daylog.end(w.sw, T, ok=True)
+        return True, {"paused_before": str(e), "done": w.stages.done, "why": "the user wrote to you: their message comes "
+                      "right after this result", "go_on": f"run {Worker.script_path(args)} --from \"{e}\"", **left}, \
+            buf.getvalue()
     except scriptcheck.ScriptCheckError as e:          # nothing ran
         if logged:
             daylog.end(w.sw, T, ok=False, error=f"script check: {e}"[:300])
@@ -1258,9 +1302,12 @@ def serve(worker=None):
     os.replace(os.path.join(PANEL, "worker.json.tmp"), os.path.join(PANEL, "worker.json"))
     while True:                          # one command at a time; COM stays on this thread
         _prio, _n, job = jobs.get()
+        if job in JOBS["waiting"]:
+            JOBS["waiting"].remove(job)
         if job["state"] == "gone":       # its caller stopped waiting before it started
             continue
         job["state"], job["id"] = "running", CTL._seq + 1
+        JOBS["now"], w.job_doc = job, job["job_doc"]
         t0 = time.time()
         gone = False
         try:

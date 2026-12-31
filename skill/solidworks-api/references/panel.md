@@ -120,10 +120,19 @@ Look (2026-11-19): dark engineering theme (IE11-safe CSS, no variables), telemet
 units highlighted, insight cards from tagged lines (`[למה]` `[ייצור]` `[ייעול]` `[שים לב]` `[הנחה]`, rendered by
 `Panel.rich`), quick-prompt chips (manufacturing check, optimisation, explain the model). The prompt makes Claude
 a manufacturing engineer: result first, then measured, model-specific insights (`references/manufacturing.md`).
-Features: bubbles with time, live step line, Stop, New chat, save folder, file attachments, Approve / Reject cards
+Features: bubbles with time, live step line, Stop, New chat, save folder, file attachments (button, drag and drop, Ctrl+V or the menu for a copied picture or file: `panel_files.py`),
+Claude's internal summary closed under "Read more", Approve / Reject cards
 (`[[APPROVE]]` - required for rebuild from scratch, delete, overwrite), history restored when the tab reopens.
 Files: `~/.solidworks-api/swpanel/` - settings.json, chat.log.jsonl, tokens.csv (per request, from Claude Code's
 result event), taskpane.log, agent/ (Claude's working folder).
+
+## Messages side by side (`parallel.py`)
+Up to 3 messages run at once (settings.json `max_requests`), each its own Claude on the document that was active when it
+was sent, with its own card, clock and Stop. SolidWorks does one command at a time: the worker's queue. A message about
+the document being worked on goes into that work: Claude reads it after the command in progress, a script stops for it
+at its next `stage()`, and "Fix now" stops the script at once while its Claude goes on. Waits: a model together with a drawing or assembly that uses it, a document that is not saved
+yet. Two drawings run together, also of one model; a model is changed by one message at a time (`swx.py claim`).
+Buttons under an answer go on with that answer's document. Not yet run in a live SolidWorks (2026-12-31).
 
 ## Tests
 - `swpanel_bench.py` - 5 fixed requests on a test plate, each result checked by measurement; tokens per request.

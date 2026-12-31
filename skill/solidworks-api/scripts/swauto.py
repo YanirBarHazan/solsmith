@@ -127,6 +127,14 @@ class Auto:
     def __bool__(self):
         return True
 
+    def __call__(self, *a, **k):
+        """`note.GetAnnotation()` on an object SolidWorks did not type: late binding has already made the call, so the
+        () lands on its result (15 failed runs in 3 days, 2026-12). With arguments it is a real mistake."""
+        if a or k:
+            raise TypeError(f"{self!r} is an object, not a method: it was returned without the arguments. Type the "
+                            f"object it came from first, e.g. T(x, 'IAnnotation')")
+        return self
+
     def __eq__(self, other):
         o = getattr(other, "_oleobj_", other)
         try:

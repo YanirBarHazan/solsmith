@@ -37,7 +37,7 @@ def test_worker_has_a_method_for_every_command_and_dispatches_only_through_the_c
     s = src("scripts/swpanel_worker.py")
     assert "contract.check(cmd, args)" in s
     assert s.index("contract.check(cmd, args)") < s.index("getattr(w, cmd)(args)")
-    ctl = s[s.index("def control(cmd):"):s.index("def reader(")]
+    ctl = s[s.index("def control(cmd"):s.index("def reader(")]
     for name, spec in contract.COMMANDS.items():
         if spec.get("control"):
             assert f'"{name}"' in ctl or name == "cancel", f"control command {name} not handled in control()"

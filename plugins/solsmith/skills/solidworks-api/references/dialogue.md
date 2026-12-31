@@ -21,6 +21,11 @@ the user can change it. A value the user did not give is still asked, never gues
    NOT checked, the open assumptions (`scripts/review.py`, in the user's language)? Default yes.
 4. **Understanding check** - restate the design in 3-6 lines in your own words (what it is, what drives it, what
    changes later, what you will NOT model) and ask "is this right?". List every value you would otherwise assume.
+5. **Mates or Fix** - before every assembly or sub-assembly, and before adding parts to one (once per assembly; the
+   answer goes to `project.json`, `"assembly_hold": {"<file>": "fixed" | "mates"}`). Fix: every part put in its place and
+   fixed; faster and cheaper, but nothing follows when a part changes. Mates: parts follow and mechanisms move; slower
+   and dearer. Recommend Fix where nothing moves, mates for a mechanism or sizes that will still change. Never choose
+   for the user.
 Write the answers into `project.json` (`{"verify_level": "standard", "review": true, "lang": "he"}`) and the project
 card; scripts read the level from there. Then continue with the design brief (section 1).
 

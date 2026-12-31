@@ -6,7 +6,8 @@
     python swx.py fillet 2 [--edges selected|x|y|z] [--name N] [--var V]
     python swx.py save [--doc PATH]
     python swx.py snapshot [--doc PATH] [--out X.png] [--view iso|front|top|right]
-    python swx.py run my_script.py [--background] [--timeout S]
+    python swx.py claim PATH          before a script changes a model that is not this message's document (parallel.py)
+    python swx.py run my_script.py [--background] [--timeout S] [--from STAGE]   --from: go on where it paused (stage())
     python swx.py run - --name NAME <<'PY'   the script on stdin: saved as <save folder>/scripts/NAME.py and run
     python swx.py run -c "print(doc.GetTitle())"   a one-line script inline
     python swx.py help [MODULE[.FUNCTION]]  signatures + first doc line of a library module (no need to Read it)
@@ -75,6 +76,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import contract  # noqa: E402
+import parallel  # noqa: E402
 
 PANEL = os.path.join(os.path.expanduser("~"), ".solidworks-api", "swpanel")
 SHORT_MAX = 4000       # characters of an answer printed (a large assembly's card fits); the rest goes to logs/
@@ -123,7 +125,7 @@ def connect(port, wait=BUSY_WAIT):
             return None
 
 
-def call(cmd, args):
+def call(cmd, args, only=None, why=None):
     try:
         contract.check(cmd, args)
     except contract.ContractError as e:
@@ -150,7 +152,7 @@ def call(cmd, args):
             args = list(args)
             i = 0
             while i < len(args):
-                if args[i] in ("--timeout", "--doc"):
+                if args[i] in ("--timeout", "--doc", "--from"):
                     i += 2
                 elif args[i].startswith("--"):
                     i += 1
@@ -164,6 +166,12 @@ def call(cmd, args):
         req = {"token": w["token"], "cmd": cmd, "args": args}
         if os.environ.get("SWX_PRIORITY") == "low":     # background agents: the user's own requests go first
             req["prio"] = 1
+        if only:
+            req["only"], req["why"] = only, why
+        owner = os.environ.get("SWX_OWNER")
+        if owner:                        # one of several messages of the tab: `status` and Stop tell them apart
+            req["owner"] = owner
+            req["job_doc"] = job_doc(os.environ)
         s.sendall((json.dumps(req) + "\n").encode("utf-8"))
         data = b""
         try:
@@ -181,6 +189,32 @@ def call(cmd, args):
 
 
 DOC_COMMANDS = {k for k, v in contract.COMMANDS.items() if any(a["name"] == "--doc" for a in v["args"])}
+
+
+def job_doc(env):
+    try:
+        with open(env.get("SWX_JOB") or "", encoding="utf-8") as f:
+            return (json.load(f) or {}).get("doc") or ""
+    except (OSError, ValueError):
+        return ""
+
+
+def refused_by(cmd, args, environ=None):
+    """Messages run side by side in the tab: a command that changes a model other than this message's own document
+    claims it first. -> None, or the line that says who works on it."""
+    env = os.environ if environ is None else environ
+    owner = env.get("SWX_OWNER")
+    if not owner or not contract.COMMANDS.get(cmd, {}).get("changes_model") or "--doc" not in args[:-1]:
+        return None
+    path = args[args.index("--doc") + 1]
+    if parallel.norm(path) == parallel.norm(job_doc(env)):
+        return None
+    who = parallel.claim(path, owner)
+    return who and CLAIMED.format(path=os.path.basename(path), who=who)
+
+
+CLAIMED = ("{path} is being changed by another message of the user ({who}): nothing was done. Finish what does not need "
+           "it, then tell the user what waits for it. Do not work around this.")
 
 
 def bind_job(cmd, args, environ=None):
@@ -203,9 +237,18 @@ def bind_job(cmd, args, environ=None):
 PRINT_HEAD, PRINT_TAIL = 600, 1400      # chars of a script's own output shown; the rest goes to last_run.txt
 
 
-def trim_printed(text, full=False, keep=os.path.join(PANEL, "last_run.txt")):
+def output_file(name="last_run.txt"):
+    """Where the whole output goes: the folder Claude was started in, when that is one of the tab's. There it may also
+    grep / tail it (elsewhere refused, 2026-12), and agents side by side do not overwrite each other's."""
+    here = os.getcwd()
+    inside = os.path.normcase(os.path.abspath(here)).startswith(os.path.normcase(os.path.join(PANEL, "agent")))
+    return os.path.join(here if inside else PANEL, name)
+
+
+def trim_printed(text, full=False, keep=None):
     """A script's print() output, short: every char shown here is re-read by every later step of the chat (the
     logs: up to 6000 chars per run). Head and tail are shown, the whole text is kept in last_run.txt."""
+    keep = keep or output_file()
     text = (text or "").rstrip()
     if full or len(text) <= PRINT_HEAD + PRINT_TAIL + 200:
         return text
@@ -256,6 +299,11 @@ def script_from_stdin(argv, stdin=None, folder=None):
         folder = os.path.join(base or os.getcwd(), "scripts")
     os.makedirs(folder, exist_ok=True)
     path = os.path.join(folder, name + ".py")
+    owner = os.environ.get("SWX_OWNER")
+    if owner and len(parallel.running()) > 1 and os.path.exists(path):
+        with open(path, encoding="utf-8", errors="replace") as f:
+            if f.read() != src:          # another message may be waiting to run its script of this name
+                path = os.path.join(folder, f"{name}-{owner}.py")
     with open(path, "w", encoding="utf-8") as f:
         f.write(src)
     argv[argv.index("-")] = path
@@ -429,10 +477,18 @@ def main(argv):
     args = inline_args(cmd, argv[2:])
     if cmd == "run":
         args = [a for a in args if a != "--full"]       # display only: the whole print() output here
-    r = call(cmd, bind_job(cmd, args))
+    if cmd == "claim":
+        who = parallel.claim(args[0], os.environ["SWX_OWNER"]) if args and os.environ.get("SWX_OWNER") else None
+        print(CLAIMED.format(path=os.path.basename(args[0]), who=who) if who else "ok")
+        return 1 if who else 0
+    args = bind_job(cmd, args)
+    no = refused_by(cmd, args)
+    r = {"ok": False, "result": no} if no else call(cmd, args)
     full = "--full" in argv or os.environ.get("SWX_SHORT") == "0"
     if r.get("printed"):
-        print(trim_printed(r["printed"], full))
+        own = os.environ.get("SWX_OWNER")
+        print(trim_printed(r["printed"], full, *([output_file(f"last_run_{own}.txt")]
+                                                                 if own and len(parallel.running()) > 1 else [])))
     if r.get("result") is not None or not r.get("ok"):
         import brief
         res = brief.dumps(r.get("result"), 10 ** 6 if full else brief.LIST_MAX)
